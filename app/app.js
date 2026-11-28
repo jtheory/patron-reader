@@ -166,6 +166,7 @@ const POST_FIELDS = [
   "title", "content", "content_json_string", "teaser_text_json_string", "published_at",
   "url", "current_user_can_view", "is_automated_monthly_charge", "post_type", "image",
   "min_cents_pledged_to_view", "like_count", "current_user_has_liked", "comment_count",
+  "post_metadata",
 ].join(",");
 
 function postsPath(campaignId) {
@@ -184,10 +185,11 @@ function postsPath(campaignId) {
 
 // Attached files (an ePub, a PDF…). Newer posts list them as attachments_media,
 // older ones as attachments. Their download links expire, so they're fetched
-// fresh when you tap one (see downloadFile).
+// fresh when you tap one (see downloadFile). An image post's pictures come
+// along too, as `images`.
 const FILE_PARAMS = {
-  include: "attachments_media,attachments",
-  "fields[media]": "file_name,size_bytes,mimetype,download_url",
+  include: "attachments_media,attachments,images",
+  "fields[media]": "file_name,size_bytes,mimetype,download_url,image_urls",
   "fields[attachment]": "name,url",
 };
 
@@ -203,6 +205,18 @@ function shapeFiles(p, inc) {
     if (a) files.push({ id: d.id, name: a.name || "Attachment", size: 0, url: a.url || null });
   }
   return files;
+}
+// An image post's pictures, in the order the creator set (post_metadata.image_order).
+function shapeImages(p, inc) {
+  const ids = (p.relationships?.images?.data || []).map((d) => String(d.id));
+  const order = (p.attributes?.post_metadata?.image_order || []).map(String);
+  ids.sort((a, b) => (order.indexOf(a) + 1 || Infinity) - (order.indexOf(b) + 1 || Infinity));
+  return ids
+    .map((id) => {
+      const u = inc.get("media:" + id)?.attributes?.image_urls;
+      return u?.original || u?.default || u?.url || null;
+    })
+    .filter(Boolean);
 }
 const includedMap = (r) => new Map((r.included || []).map((x) => [x.type + ":" + x.id, x]));
 
@@ -236,6 +250,7 @@ function shapePost(p, campaignId, inc = new Map()) {
       liked: !!a.current_user_has_liked,
       comments: a.comment_count || 0,
       files: shapeFiles(p, inc),
+      images: shapeImages(p, inc),
     },
     body: body ? { kind: a.content_json_string ? "json" : "html", data: body } : null,
   };
@@ -416,16 +431,18 @@ function postComment(postId, text, parentId) {
   });
 }
 
-// One post's files, with current download links.
-async function fetchFiles(postId) {
+// One post's files, with current download links, and its pictures.
+async function fetchExtras(postId) {
   const r = await api(`/api/posts/${postId}?` + qs({
     ...FILE_PARAMS,
-    "fields[post]": "title",
+    "fields[post]": "post_metadata",
     "json-api-use-default-includes": "false",
     "json-api-version": "1.0",
   }));
-  return shapeFiles(r.data || {}, includedMap(r));
+  const inc = includedMap(r);
+  return { files: shapeFiles(r.data || {}, inc), images: shapeImages(r.data || {}, inc) };
 }
+const fetchFiles = async (postId) => (await fetchExtras(postId)).files;
 
 // One whole post, as the feed would have it. `campaignId` is the creator to
 // assume if Patreon doesn't say (links in a chapter are to the same creator).
@@ -1070,22 +1087,25 @@ async function renderPost(id) {
   if (p.canView) {
     article.append(filesEl);
     showFiles(p.files);
-    // Saved before files were synced: look them up once.
-    if (!p.files) fetchFiles(p.id).then(async (files) => {
-      p.files = files;
-      await savePosts([{ meta: p }]);
-      showFiles(files);
-      autoEpub(p, book);
-    }, () => {});
   }
 
+
   const bodyEl = h("div", { class: "body" });
+  let showPics = () => {};
   if (p.canView) {
     const content = renderBody(await getBody(id));
     // Patreon's post image is usually a copy of the first picture in the text.
-    // Like Patreon's app, show it only when the text has no pictures of its own.
-    const cover = p.image && !content?.querySelector?.("img") ? h("img", { class: "cover", src: p.image, alt: "", loading: "lazy" }) : null;
-    if (cover) bodyEl.append(cover);
+    // Like Patreon's app, show the post's pictures only when the text has none
+    // of its own: all of an image post's pictures, else the one post image.
+    const hasOwn = !!content?.querySelector?.("img");
+    const pics = h("div", { class: "pictures" });
+    showPics = (images) => {
+      const srcs = hasOwn ? [] : images?.length ? images : p.image ? [p.image] : [];
+      pics.replaceChildren(...srcs.map((src) => h("img", { class: "cover", src, alt: "", loading: "lazy" })));
+    };
+    showPics(p.images);
+    const cover = pics.firstChild;
+    bodyEl.append(pics);
     if (content) bodyEl.append(content);
     if (book) {
       try {
@@ -1103,6 +1123,14 @@ async function renderPost(id) {
     recheckOpen(p);
   }
   article.append(bodyEl);
+  // Saved before files (or an image post's pictures) were synced: look them up once.
+  if (p.canView && (!p.files || (!p.images && p.image))) fetchExtras(p.id).then(async ({ files, images }) => {
+    Object.assign(p, { files, images });
+    await savePosts([{ meta: p }]);
+    showFiles(files);
+    showPics(images);
+    autoEpub(p, book);
+  }, () => {});
   // A link to another chapter ("Next chapter") opens here, not on Patreon.
   bodyEl.addEventListener("click", (e) => {
     const a = e.target.closest("a[href]");
