@@ -791,6 +791,7 @@ async function render() {
   if (r.name !== "post") {
     hideControls();
     watchEnd(null);
+    watchLike(null);
   }
   if (r.name !== "post" || r.id !== drawerPost) resetDrawer();
   if (r.name === "settings") return renderSettings();
@@ -1173,6 +1174,7 @@ async function renderPost(id) {
   };
   view.replaceChildren(article);
   watchEnd(article.querySelector(".reader-nav"));
+  watchLike(react?.el.querySelector(".like"));
   article.addEventListener("click", (e) => {
     if (e.target.closest("a, button, input, select, textarea") || drawerOpen()) return;
     if (String(getSelection()).length) return; // selecting text, not tapping
@@ -1728,6 +1730,21 @@ let controlsTimer;
 let controlsHold = 0; // ignore scrolls we cause ourselves (keeping place on resize)
 const controlsOpen = () => $("controls").classList.contains("open");
 let ctHeart; // made on first use: one heart, kept, so it can animate
+
+// While the chapter's own like button is on screen (above the bar, not
+// under it), the bar leaves its heart out: one like control in view, not two.
+let likeInView = false;
+let likeObserver = null;
+function watchLike(el) {
+  likeObserver?.disconnect();
+  likeInView = false;
+  if (!el || !("IntersectionObserver" in window)) return;
+  likeObserver = new IntersectionObserver(([e]) => {
+    likeInView = e.isIntersecting;
+    updateControls();
+  }, { rootMargin: "0px 0px -96px 0px" });
+  likeObserver.observe(el);
+}
 const controlsHeart = () => {
   if (!ctHeart) {
     ctHeart = scribbleHeart({ size: "small" });
@@ -1742,7 +1759,9 @@ function updateControls() {
   $("ct-play").innerHTML = isPlaying() ? PAUSE_SVG : PLAY_SVG;
   $("ct-play").setAttribute("aria-label", isPlaying() ? "Pause" : "Listen");
   const p = current?.react ? current.post : null;
-  $("ct-like").hidden = $("ct-comments").hidden = !p;
+  $("ct-comments").hidden = !p;
+  // A like started from the bar finishes there before the heart goes.
+  $("ct-like").hidden = !p || (likeInView && !ctHeart?.busy);
   if (p) {
     $("ct-like").setAttribute("aria-pressed", String(!!p.liked));
     $("ct-like").setAttribute("aria-label", p.liked ? "Unlike" : "Like");
