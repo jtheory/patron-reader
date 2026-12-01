@@ -791,7 +791,6 @@ async function render() {
   if (r.name !== "post") {
     hideControls();
     watchEnd(null);
-    watchLike(null);
   }
   if (r.name !== "post" || r.id !== drawerPost) resetDrawer();
   if (r.name === "settings") return renderSettings();
@@ -1174,7 +1173,6 @@ async function renderPost(id) {
   };
   view.replaceChildren(article);
   watchEnd(article.querySelector(".reader-nav"));
-  watchLike(react?.el.querySelector(".like"));
   article.addEventListener("click", (e) => {
     if (e.target.closest("a, button, input, select, textarea") || drawerOpen()) return;
     if (String(getSelection()).length) return; // selecting text, not tapping
@@ -1187,9 +1185,11 @@ async function renderPost(id) {
     LS.set("read", readSet);
   }
 
-  // Resume where you left off: back to the saved paragraph, or the top.
+  // Resume where you left off: back to the saved paragraph; a chapter read
+  // to the end opens at the end (to recall how it ended, or check it's
+  // done); one never opened, at the top.
   const saved = progress[id];
-  restoreReader(typeof saved === "object" && saved.pct < 0.97 ? saved : null);
+  restoreReader(typeof saved === "object" ? (saved.pct < 0.97 ? saved : { end: true }) : null);
   if (p.canView && p.files) autoEpub(p, book);
 }
 
@@ -1742,21 +1742,6 @@ let controlsTimer;
 let controlsHold = 0; // ignore scrolls we cause ourselves (keeping place on resize)
 const controlsOpen = () => $("controls").classList.contains("open");
 let ctHeart; // made on first use: one heart, kept, so it can animate
-
-// While the chapter's own like button is on screen (above the bar, not
-// under it), the bar leaves its heart out: one like control in view, not two.
-let likeInView = false;
-let likeObserver = null;
-function watchLike(el) {
-  likeObserver?.disconnect();
-  likeInView = false;
-  if (!el || !("IntersectionObserver" in window)) return;
-  likeObserver = new IntersectionObserver(([e]) => {
-    likeInView = e.isIntersecting;
-    updateControls();
-  }, { rootMargin: "0px 0px -96px 0px" });
-  likeObserver.observe(el);
-}
 const controlsHeart = () => {
   if (!ctHeart) {
     ctHeart = scribbleHeart({ size: "small" });
@@ -1771,9 +1756,7 @@ function updateControls() {
   $("ct-play").innerHTML = isPlaying() ? PAUSE_SVG : PLAY_SVG;
   $("ct-play").setAttribute("aria-label", isPlaying() ? "Pause" : "Listen");
   const p = current?.react ? current.post : null;
-  $("ct-comments").hidden = !p;
-  // A like started from the bar finishes there before the heart goes.
-  $("ct-like").hidden = !p || (likeInView && !ctHeart?.busy);
+  $("ct-like").hidden = $("ct-comments").hidden = !p;
   if (p) {
     $("ct-like").setAttribute("aria-pressed", String(!!p.liked));
     $("ct-like").setAttribute("aria-label", p.liked ? "Unlike" : "Like");
@@ -1783,6 +1766,7 @@ function updateControls() {
 
 function showControls() {
   if (drawerOpen()) return; // the drawer has the screen's lower part
+  if (atEnd) return; // finished reading: nothing in the bar is for now
   updateControls();
   const c = $("controls");
   c.classList.add("open");
@@ -1798,38 +1782,26 @@ function hideControls() {
   document.body.classList.remove("has-controls");
 }
 function toggleControls() {
-  if (controlsOpen()) {
-    hideControls();
-    endDismissed = atEnd; // tapped away at the end: leave them down until next time
-  } else {
-    endDismissed = false;
-    showControls();
-  }
+  controlsOpen() ? hideControls() : showControls();
 }
 function armControlsHide() {
   clearTimeout(controlsTimer);
-  if (!holdAtEnd()) controlsTimer = setTimeout(hideControls, 4000);
+  controlsTimer = setTimeout(hideControls, 4000);
 }
 
-// At the end of a chapter (the Next / Previous row on screen) the controls
-// come up on their own and stay: no timer, no hiding on scroll. A tap still
-// hides them. Scrolling back up into the text lets them go as usual.
+// At the end of a chapter (the Next / Previous row on screen) the bar goes
+// away and a tap doesn't bring it back: listening, text size and the rest are
+// for reading, and the end has its own Like and Comments buttons.
 let atEnd = false;
-let endDismissed = false;
 let endObserver = null;
-const holdAtEnd = () => atEnd && !endDismissed;
 function watchEnd(el) {
   endObserver?.disconnect();
-  atEnd = endDismissed = false;
+  atEnd = false;
   if (!el || !("IntersectionObserver" in window)) return;
   endObserver = new IntersectionObserver(([e]) => {
     atEnd = e.isIntersecting;
-    if (holdAtEnd()) showControls();
-    if (!atEnd) {
-      endDismissed = false;
-      // Back up into the text: go now, unless the move came from a text-size change.
-      if (controlsOpen()) Date.now() > controlsHold ? hideControls() : armControlsHide();
-    }
+    // Unless the move came from a text-size change made in the bar.
+    if (atEnd && controlsOpen() && Date.now() > controlsHold) hideControls();
   });
   endObserver.observe(el);
 }
@@ -1860,7 +1832,7 @@ $("ct-smaller").addEventListener("click", () => stepSize(-0.0625));
 $("ct-larger").addEventListener("click", () => stepSize(0.0625));
 
 addEventListener("scroll", () => {
-  if (controlsOpen() && !holdAtEnd() && Date.now() > pinUntil && Date.now() > controlsHold) hideControls();
+  if (controlsOpen() && Date.now() > pinUntil && Date.now() > controlsHold) hideControls();
   if (listeningHere() && listening.listener.state === "paused") updatePlayer();
 }, { passive: true });
 
@@ -1887,6 +1859,7 @@ function readerSpot() {
 }
 
 function scrollToSpot(spot) {
+  if (spot.end) return scrollTo(0, document.documentElement.scrollHeight);
   const el = view.querySelector(".body")?.children[spot.i];
   if (!el) return;
   const r = el.getBoundingClientRect();
