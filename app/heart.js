@@ -8,7 +8,8 @@
 // Tuned in the Scribble heart demo page.
 
 const TUNE = {
-  scribbleMs: 900,   // first pass
+  scribbleMs: 900,   // first pass, while Patreon hasn't answered yet
+  hurry: 3,          // ...and how much faster it finishes once Patreon has
   strokesLarge: 12,  // back-and-forth strokes on large hearts
   strokesSmall: 8,   // ...and small ones (comments, tap controls)
   coverage: 1.1,     // pen thickness, relative to stroke spacing
@@ -101,7 +102,8 @@ let uid = 0;
 //   el, on, busy,
 //   set(on)                      show a state at once (ignored while animating)
 //   toggle(promise, onPhase?)    like or unlike, animating while `promise`
-//                                runs; resolves to { ok, error } when settled
+//                                runs; resolves to { ok, error } when settled,
+//                                or null if the tap wasn't taken (see ready)
 // }
 // onPhase(name, info) hears: scribbling, hatching, waiting, saving, on,
 // failed, erasing ({ harsh }), off, restoring.
@@ -132,7 +134,12 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
   const inkWrap = q(".inkwrap"), solid = q(".solid"), eraser = q(".eraser"), paint = q(".paint"), ring = q(".ring");
   const blur = q("feGaussianBlur");
   const running = new Set(); // kept until clear(), so fill-forwards effects get undone
-  let state = false, busy = false, emit = () => {};
+  let state = false, emit = () => {};
+  // `active` counts toggles in progress. `gen` marks the latest: an older
+  // one that a newer tap overtook just stops. `open` is set while an unlike
+  // has finished erasing and only waits on Patreon: the heart looks empty
+  // then, so a tap to like again is taken at once.
+  let active = 0, gen = 0, open = false;
 
   const run = (el, kf, opts) => {
     const a = el.animate(kf, opts);
@@ -148,7 +155,8 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     path.style.strokeWidth = sw;
     path.style.strokeDasharray = "1 3";
     path.style.strokeDashoffset = "1.02";
-    return finished(run(path, [{ strokeDashoffset: 1.02 }, { strokeDashoffset: 0 }], { duration: ms, easing, fill: "forwards" }));
+    const a = run(path, [{ strokeDashoffset: 1.02 }, { strokeDashoffset: 0 }], { duration: ms, easing, fill: "forwards" });
+    return Object.assign(finished(a), { anim: a });
   }
   function show(on) {
     for (const a of running) a.cancel();
@@ -234,7 +242,9 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     show(false);
     press();
     emit("scribbling");
-    await scribble(TUNE.scribbleMs);
+    const first = scribble(TUNE.scribbleMs);
+    settled.then(() => first.anim.playState === "running" && first.anim.updatePlaybackRate(TUNE.hurry));
+    await first;
     if (!result) {
       emit("hatching");
       await Promise.race([hatch(), settled]);
@@ -254,10 +264,13 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     return r;
   }
 
-  async function unlike(settled) {
+  async function unlike(settled, live) {
     press();
     await erase(false);
+    open = true;
     const r = await settled;
+    if (!live()) return r; // liked again meanwhile: that toggle owns the heart
+    open = false;
     if (!r.ok) {
       emit("restoring");
       await shake();
@@ -268,11 +281,14 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
   }
 
   // Reduced motion: no movement. A faint fill while a like is pending.
-  async function still(on, settled) {
+  async function still(on, settled, live) {
     show(false);
     if (on) solid.style.opacity = "0.45";
     emit(on ? "waiting" : "off");
+    open = !on;
     const r = await settled;
+    if (!live()) return r;
+    open = false;
     const end = r.ok ? on : !on;
     show(end);
     emit(end ? "on" : "off");
@@ -282,22 +298,27 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
   return {
     el: svg,
     get on() { return state; },
-    get busy() { return busy; },
+    get busy() { return active > 0; },
+    // Whether a tap now would be taken: idle, or an unlike waiting on Patreon.
+    get ready() { return active === 0 || open; },
     set(on) {
-      if (!busy && on !== state) show(on);
+      if (!active && on !== state) show(on);
     },
     async toggle(promise, onPhase = () => {}) {
-      if (busy) return null;
-      busy = true;
+      if (active && !open) return null;
+      const me = ++gen;
+      const live = () => gen === me;
+      active++;
+      open = false;
       emit = onPhase;
       const settled = promise.then(() => ({ ok: true }), (error) => ({ ok: false, error }));
       const on = !state;
       try {
-        if (reducedMotion.matches) return await still(on, settled);
-        return await (on ? like(settled) : unlike(settled));
+        if (reducedMotion.matches) return await still(on, settled, live);
+        return await (on ? like(settled) : unlike(settled, live));
       } finally {
-        busy = false;
-        emit = () => {};
+        active--;
+        if (live()) emit = () => {};
       }
     },
   };

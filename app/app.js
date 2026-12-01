@@ -1358,17 +1358,24 @@ function reactions(p) {
   paint();
   // Only the heart that was tapped animates: this button's, or the tap
   // controls' (`shown`, on `btn`). The other one catches up afterwards.
-  let busy = false;
+  // Calls to Patreon go one after another (`chain`), so a like tapped while
+  // an unlike is still on its way is sent after it, never before.
+  let chain = Promise.resolve();
+  let animating = null;
   const toggleLike = async (shown = heart, btn = like) => {
-    if (busy || shown.busy) return;
-    busy = true;
+    if ((animating && animating !== shown) || !shown.ready) return;
+    animating = shown;
+    const on = !p.liked;
+    const call = chain.then(() => setLiked(p, on));
+    chain = call.catch(() => {});
     btn.setAttribute("aria-busy", "true");
-    const r = await shown.toggle(setLiked(p, !p.liked), (phase) => {
+    const r = await shown.toggle(call, (phase) => {
       if (phase === "saving" || phase === "erasing" || phase === "restoring") count.set(p.likes || 0);
     });
-    btn.removeAttribute("aria-busy");
-    busy = false;
     if (r && !r.ok) toast(r.error instanceof ApiError ? r.error.message : "Couldn't reach Patreon.", 4000);
+    if (shown.busy) return; // a newer tap has the heart now
+    animating = null;
+    btn.removeAttribute("aria-busy");
     paint();
   };
   like.addEventListener("click", () => toggleLike());
@@ -1512,14 +1519,19 @@ function commentLike(c) {
     count.set(c.likes || 0);
   };
   paint();
+  let chain = Promise.resolve(); // one call to Patreon at a time, as for posts
   btn.addEventListener("click", async () => {
-    if (heart.busy) return;
+    if (!heart.ready) return;
+    const on = !c.liked;
+    const call = chain.then(() => setCommentLiked(c, on));
+    chain = call.catch(() => {});
     btn.setAttribute("aria-busy", "true");
-    const r = await heart.toggle(setCommentLiked(c, !c.liked), (phase) => {
+    const r = await heart.toggle(call, (phase) => {
       if (phase === "saving" || phase === "erasing" || phase === "restoring") count.set(c.likes || 0);
     });
-    btn.removeAttribute("aria-busy");
     if (r && !r.ok) toast(r.error instanceof ApiError ? r.error.message : "Couldn't reach Patreon.", 4000);
+    if (heart.busy) return;
+    btn.removeAttribute("aria-busy");
     paint();
   });
   return btn;
