@@ -235,6 +235,19 @@ main { max-width: calc(var(--measure) + 2 * var(--gutter)); margin: 0 auto; }
 .heart.on { fill: var(--heart); stroke: var(--heart-edge); stroke-width: 1.4; }
 .liked-mark .heart { width: 1em; height: 1em; vertical-align: -.12em; margin-right: .3em; }
 
+/* Animated like heart (heart.js): ink scribbled over the outline, then the
+   solid heart with its own edge. Ink and glow spill outside the box. */
+.sh { overflow: visible; transform-origin: 50% 50%; }
+.sh .outline { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.sh .solid { fill: var(--heart); stroke: var(--heart-edge); stroke-width: 1.4; stroke-linejoin: round; opacity: 0; }
+.sh .ink { fill: none; stroke: var(--heart); stroke-linecap: round; stroke-linejoin: round; }
+.sh .eraser { fill: none; stroke: #000; stroke-linecap: round; stroke-linejoin: round; } /* mask: black erases */
+.sh .ring { fill: none; stroke: var(--heart); opacity: 0; transform-box: fill-box; transform-origin: center; }
+
+/* Like counts roll between values (likeCount in heart.js). */
+.count { display: inline-grid; overflow: hidden; }
+.count > span { grid-area: 1 / 1; }
+
 /* Long-press opens our menu: no text selection or iOS link preview on in-app links. */
 .post-row a, .chip, .bar a, .running-head, .reader-nav a {
   -webkit-touch-callout: none;

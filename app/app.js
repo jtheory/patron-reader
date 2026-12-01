@@ -1,5 +1,6 @@
 import { webSpeechEngine, Listener } from "./listen.js";
 import { openEpub, resolve as bookPath } from "./epub.js";
+import { scribbleHeart, likeCount, HEART_D } from "./heart.js";
 
 // Patron Reader — a quiet feed of the creators you support on Patreon.
 // No build step, no dependencies. Data flow:
@@ -719,8 +720,10 @@ function handleError(e) {
   if (e.kind === "setup") location.hash = "#/settings";
 }
 
-// Outline when not liked; filled red when liked (see .heart in style.css).
-const HEART_SVG = '<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.4-4.4-9.4-9.1C1.3 8 3.3 4.6 6.7 4.6c2.1 0 3.6 1.1 5.3 3 1.7-1.9 3.2-3 5.3-3 3.4 0 5.4 3.4 4.1 6.6-2 4.7-9.4 9.1-9.4 9.1z"/></svg>';
+// A still heart (menus, the liked mark in lists): outline when not liked,
+// filled red when liked (see .heart in style.css). Like buttons use the
+// animated scribbleHeart from heart.js instead.
+const HEART_SVG = `<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="${HEART_D}"/></svg>`;
 const COMMENT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const svgEl = (markup) => {
   const t = document.createElement("template");
@@ -1340,25 +1343,33 @@ function autoEpub(p, book) {
 // Like button and comments, at the end of a chapter. The tap controls reach
 // them too, through the returned like() and openComments().
 function reactions(p) {
-  const like = h("button", { class: "like", type: "button" });
+  const heart = scribbleHeart({ on: !!p.liked });
+  const count = likeCount(p.likes || 0);
+  const like = h("button", { class: "like", type: "button" }, heart.el, count.el);
   const paint = () => {
     like.setAttribute("aria-pressed", String(!!p.liked));
     like.setAttribute("aria-label", p.liked ? "Unlike" : "Like");
-    like.replaceChildren(heartIcon(p.liked), p.likes ? String(p.likes) : "");
+    heart.set(!!p.liked);
+    count.set(p.likes || 0);
     updateControls();
   };
   paint();
-  like.addEventListener("click", async () => {
-    const on = !p.liked;
-    const done = setLiked(p, on);
+  // Only the heart that was tapped animates: this button's, or the tap
+  // controls' (`shown`, on `btn`). The other one catches up afterwards.
+  let busy = false;
+  const toggleLike = async (shown = heart, btn = like) => {
+    if (busy || shown.busy) return;
+    busy = true;
+    btn.setAttribute("aria-busy", "true");
+    const r = await shown.toggle(setLiked(p, !p.liked), (phase) => {
+      if (phase === "saving" || phase === "erasing" || phase === "restoring") count.set(p.likes || 0);
+    });
+    btn.removeAttribute("aria-busy");
+    busy = false;
+    if (r && !r.ok) toast(r.error instanceof ApiError ? r.error.message : "Couldn't reach Patreon.", 4000);
     paint();
-    try {
-      await done;
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Couldn't reach Patreon.", 4000);
-    }
-    paint();
-  });
+  };
+  like.addEventListener("click", () => toggleLike());
 
   const label = () => (p.comments ? `Comments (${p.comments})` : "Comments");
   const toggle = h("button", { class: "comments-toggle", type: "button" }, label());
@@ -1369,7 +1380,7 @@ function reactions(p) {
   toggle.addEventListener("click", open);
   return {
     el: h("div", { class: "reactions" }, h("div", { class: "reactions-row" }, like, toggle), null),
-    like: () => like.click(),
+    like: (shown, btn) => toggleLike(shown, btn),
     openComments: open,
   };
 }
@@ -1489,21 +1500,24 @@ function commentEl(c, composer) {
 }
 
 function commentLike(c) {
-  const btn = h("button", { class: "comment-like", type: "button" });
+  const heart = scribbleHeart({ size: "small", on: !!c.liked });
+  const count = likeCount(c.likes || 0);
+  const btn = h("button", { class: "comment-like", type: "button" }, heart.el, count.el);
   const paint = () => {
-    btn.setAttribute("aria-pressed", String(c.liked));
+    btn.setAttribute("aria-pressed", String(!!c.liked));
     btn.setAttribute("aria-label", c.liked ? "Unlike comment" : "Like comment");
-    btn.replaceChildren(heartIcon(c.liked), c.likes ? String(c.likes) : "");
+    heart.set(!!c.liked);
+    count.set(c.likes || 0);
   };
   paint();
   btn.addEventListener("click", async () => {
-    const done = setCommentLiked(c, !c.liked);
-    paint();
-    try {
-      await done;
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Couldn't reach Patreon.", 4000);
-    }
+    if (heart.busy) return;
+    btn.setAttribute("aria-busy", "true");
+    const r = await heart.toggle(setCommentLiked(c, !c.liked), (phase) => {
+      if (phase === "saving" || phase === "erasing" || phase === "restoring") count.set(c.likes || 0);
+    });
+    btn.removeAttribute("aria-busy");
+    if (r && !r.ok) toast(r.error instanceof ApiError ? r.error.message : "Couldn't reach Patreon.", 4000);
     paint();
   });
   return btn;
@@ -1713,6 +1727,14 @@ $("au-next").addEventListener("click", () => listening?.listener.jump(1));
 let controlsTimer;
 let controlsHold = 0; // ignore scrolls we cause ourselves (keeping place on resize)
 const controlsOpen = () => $("controls").classList.contains("open");
+let ctHeart; // made on first use: one heart, kept, so it can animate
+const controlsHeart = () => {
+  if (!ctHeart) {
+    ctHeart = scribbleHeart({ size: "small" });
+    $("ct-like").replaceChildren(ctHeart.el);
+  }
+  return ctHeart;
+};
 
 function updateControls() {
   const canPlay = !!current?.listenable;
@@ -1724,7 +1746,7 @@ function updateControls() {
   if (p) {
     $("ct-like").setAttribute("aria-pressed", String(!!p.liked));
     $("ct-like").setAttribute("aria-label", p.liked ? "Unlike" : "Like");
-    $("ct-like").replaceChildren(heartIcon(p.liked));
+    controlsHeart().set(!!p.liked);
   }
 }
 
@@ -1786,7 +1808,7 @@ $("ct-play").addEventListener("click", () => {
   hideControls();
 });
 $("ct-like").addEventListener("click", () => {
-  current?.react?.like();
+  current?.react?.like(controlsHeart(), $("ct-like"));
   armControlsHide(); // stay up a moment so the heart change is seen
 });
 $("ct-comments").addEventListener("click", () => {
