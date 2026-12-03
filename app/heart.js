@@ -1,9 +1,9 @@
 // The like heart. Tapping like scribbles red ink over the heart (upper left
-// to lower right, spilling past the outline) while the like goes to Patreon;
-// a second, denser pass and then a faint shimmer if Patreon is slow. When
-// Patreon confirms, the scribble blurs into the solid heart with a glow and
-// a halo. If the call fails, or on unlike, an eraser scrubs it out the same
-// way. Every scribble is freshly drawn, so no two look the same.
+// to lower right, spilling past the outline) while the like goes to Patreon.
+// The scribble blurs into the solid heart, which breathes with a soft glow
+// if Patreon is slow; when Patreon accepts, a pulse with a glow and halo.
+// If the call fails, or on unlike, an eraser scrubs it out the same way.
+// Every scribble is freshly drawn, so no two look the same.
 //
 // Tuned in the Scribble heart demo page.
 
@@ -105,8 +105,8 @@ let uid = 0;
 //                                runs; resolves to { ok, error } when settled,
 //                                or null if the tap wasn't taken (see ready)
 // }
-// onPhase(name, info) hears: scribbling, hatching, waiting, saving, on,
-// failed, erasing ({ harsh }), off, restoring.
+// onPhase(name, info) hears: scribbling, waiting, saving, on, failed,
+// erasing ({ harsh }), off, restoring.
 export function scribbleHeart({ size = "large", on = false } = {}) {
   const id = ++uid;
   const t = document.createElement("template");
@@ -124,13 +124,13 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     <circle class="ring" cx="${CX}" cy="${CY}" r="10"/>
     <path class="outline" d="${HEART_D}"/>
     <g class="paint" mask="url(#sh-m${id})">
-      <g class="inkwrap"><g clip-path="url(#sh-c${id})"><path class="ink"/><path class="ink"/></g></g>
+      <g class="inkwrap"><g clip-path="url(#sh-c${id})"><path class="ink"/></g></g>
       <path class="solid" d="${HEART_D}"/>
     </g>
   </svg>`;
   const svg = t.content.firstElementChild;
   const q = (s) => svg.querySelector(s);
-  const [inkA, inkB] = svg.querySelectorAll(".ink");
+  const inkA = q(".ink");
   const inkWrap = q(".inkwrap"), solid = q(".solid"), eraser = q(".eraser"), paint = q(".paint"), ring = q(".ring");
   const blur = q("feGaussianBlur");
   const running = new Set(); // kept until clear(), so fill-forwards effects get undone
@@ -161,7 +161,7 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
   function show(on) {
     for (const a of running) a.cancel();
     running.clear();
-    for (const p of [inkA, inkB, eraser]) p.removeAttribute("d");
+    for (const p of [inkA, eraser]) p.removeAttribute("d");
     inkWrap.removeAttribute("filter");
     blur.setAttribute("stdDeviation", "0.01");
     state = on;
@@ -180,44 +180,53 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     const d = zigzag({ angle: Math.PI / 4, n: strokes(), sw, spillMin: TUNE.spill * 0.6, spillMax: TUNE.spill, inset: sw * 0.35 - TUNE.spill * 0.4 });
     return draw(inkA, d, sw, ms, "cubic-bezier(.3,.55,.7,.45)");
   };
-  const hatch = () => {
-    const sw = penWidth() * 0.7;
-    const d = zigzag({ angle: Math.PI / 12, n: strokes() + 3, sw, spillMin: 0, spillMax: TUNE.spill * 0.6 });
-    return draw(inkB, d, sw, TUNE.scribbleMs * 1.15, "linear");
-  };
+  const glow = (r, a) => `drop-shadow(0 0 ${r}px ${rgba(getComputedStyle(svg).getPropertyValue("--heart"), a)})`;
+  const px = () => svg.getBoundingClientRect().width || 24;
 
-  async function settle(quiet) {
-    emit("saving");
-    const px = svg.getBoundingClientRect().width || 24;
-    const color = getComputedStyle(svg).getPropertyValue("--heart");
+  // Ink to solid heart: the scribble blurs away as the fill comes in.
+  function solidify() {
     inkWrap.setAttribute("filter", `url(#sh-b${id})`);
     svg.classList.add("is-on");
-    const jobs = [
+    return Promise.all([
       tween(300, (k) => blur.setAttribute("stdDeviation", (0.01 + k * 1.8).toFixed(3))),
       finished(run(inkWrap, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, delay: 60, easing: "ease-in", fill: "forwards" })),
-      finished(run(solid, [{ opacity: 0 }, { opacity: 1 }], { duration: quiet ? 160 : 240, easing: "ease-out", fill: "forwards" })),
+      finished(run(solid, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: "ease-out", fill: "forwards" })),
+    ]);
+  }
+
+  // A pop with a glow; with the halo ring when Patreon has accepted a like.
+  function pulse({ scale = 1.2, halo = true } = {}) {
+    const r = Math.max(4, px() * 0.38);
+    const jobs = [
       finished(run(svg, [
         { transform: "scale(1)" },
-        { transform: `scale(${quiet ? 1.08 : 1.2})`, offset: 0.35 },
+        { transform: `scale(${scale})`, offset: 0.35 },
         { transform: "scale(.96)", offset: 0.7 },
         { transform: "scale(1)" },
-      ], { duration: quiet ? 320 : 540, easing: "ease-out" })),
+      ], { duration: 540, easing: "ease-out" })),
+      finished(run(svg, [
+        { filter: glow(0, 0) },
+        { filter: glow(r, 0.95), offset: 0.3 },
+        { filter: glow(r * 1.5, 0) },
+      ], { duration: 680, easing: "ease-out" })),
     ];
-    if (!quiet) {
-      const r = Math.max(4, px * 0.38);
-      jobs.push(finished(run(svg, [
-        { filter: `drop-shadow(0 0 0px ${rgba(color, 0)})` },
-        { filter: `drop-shadow(0 0 ${r}px ${rgba(color, 0.95)})`, offset: 0.3 },
-        { filter: `drop-shadow(0 0 ${r * 1.5}px ${rgba(color, 0)})` },
-      ], { duration: 680, easing: "ease-out" })));
+    if (halo) {
       jobs.push(finished(run(ring, [
         { transform: "scale(.7)", opacity: 0.7, strokeWidth: 1.6 },
         { transform: "scale(1.5)", opacity: 0, strokeWidth: 0.2 },
       ], { duration: 560, easing: "cubic-bezier(.2,.7,.3,1)" })));
     }
-    await Promise.all(jobs);
-    show(true);
-    emit("on");
+    return Promise.all(jobs);
+  }
+
+  // While Patreon is slow: the finished heart breathes with a soft glow.
+  function breathe() {
+    const r = Math.max(3, px() * 0.25);
+    return run(svg, [
+      { transform: "scale(1)", filter: glow(0, 0) },
+      { transform: "scale(1.07)", filter: glow(r, 0.7) },
+      { transform: "scale(1)", filter: glow(0, 0) },
+    ], { duration: 1100, iterations: Infinity, easing: "ease-in-out" });
   }
 
   async function erase(harsh) {
@@ -236,6 +245,9 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     emit("off");
   }
 
+  // One scribble. If Patreon has answered by its end, straight into the
+  // solid heart with a pulse and halo. If not, the solid heart breathes
+  // until it does, then the pulse and halo. A refusal is erased.
   async function like(settled) {
     let result = null;
     settled.then((r) => (result = r));
@@ -245,19 +257,24 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     const first = scribble(TUNE.scribbleMs);
     settled.then(() => first.anim.playState === "running" && first.anim.updatePlaybackRate(TUNE.hurry));
     await first;
+    let solidified = null;
     if (!result) {
-      emit("hatching");
-      await Promise.race([hatch(), settled]);
+      emit("waiting");
+      solidified = solidify();
+      await solidified;
       if (!result) {
-        emit("waiting");
-        const shimmer = run(inkWrap, [{ opacity: 1 }, { opacity: 0.65 }, { opacity: 1 }], { duration: 900, iterations: Infinity, easing: "ease-in-out" });
+        const breath = breathe();
         await settled;
-        shimmer.cancel();
+        breath.cancel();
       }
     }
     const r = await settled;
-    if (r.ok) await settle(false);
-    else {
+    if (r.ok) {
+      emit("saving");
+      await Promise.all([solidified || solidify(), pulse()]);
+      show(true);
+      emit("on");
+    } else {
       emit("failed");
       await erase(true);
     }
@@ -272,10 +289,16 @@ export function scribbleHeart({ size = "large", on = false } = {}) {
     if (!live()) return r; // liked again meanwhile: that toggle owns the heart
     open = false;
     if (!r.ok) {
+      // Patreon kept the like: shake, then the heart comes back with a pulse.
       emit("restoring");
       await shake();
-      await scribble(TUNE.scribbleMs * 0.6);
-      await settle(true);
+      svg.classList.add("is-on");
+      await Promise.all([
+        finished(run(solid, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out", fill: "forwards" })),
+        pulse({ scale: 1.12, halo: false }),
+      ]);
+      show(true);
+      emit("on");
     }
     return r;
   }
