@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Splash test</title>
+  <!-- Tuning page for the launch splash. It loads the splash's markup and CSS
+       from index.html, so there is one copy; settings here are only previews:
+       copy them into index.html's .splash #splash rule to keep them. -->
+  <style>
+    body { margin: 0; font: 14px system-ui, sans-serif; background: #888; display: flex; gap: 16px; padding: 16px; flex-wrap: wrap; align-items: flex-start; }
+    .stage { position: relative; width: min(384px, 100vw - 32px); aspect-ratio: 384 / 853; max-height: calc(100vh - 32px); overflow: hidden; border-radius: 18px; box-shadow: 0 6px 30px #0006; flex: none; --paper: #FFFFFF; }
+    .stage.dark { --paper: #191D1B; }
+    #stage #splash { position: absolute; }
+    .app { position: absolute; inset: 0; padding: 70px 18px; font-family: Georgia, serif; background: var(--paper); color: #1E2522; }
+    .dark .app { color: #D6DBD2; }
+    .app h2 { margin: 0 0 8px; font-size: 20px; }
+    .app p { margin: 0 0 22px; opacity: .7; line-height: 1.5; }
+    .controls { background: #fff; padding: 14px 16px; border-radius: 12px; display: grid; gap: 10px; min-width: 260px; }
+    .controls label { display: grid; gap: 4px; }
+    .controls button { font: inherit; padding: 6px 12px; }
+    output { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="splash">
+  <div class="stage" id="stage">
+    <div class="app">
+      <h2>Chapter 12: The Lighthouse</h2><p>A calm reader for the creators you support. The next instalment picks up where the last left off…</p>
+      <h2>Chapter 11: The Long Way Round</h2><p>A calm reader for the creators you support. The next instalment picks up where the last left off…</p>
+      <h2>Chapter 10: The Ferry</h2><p>A calm reader for the creators you support. The next instalment picks up where the last left off…</p>
+      <h2>Chapter 9: The Letters</h2><p>A calm reader for the creators you support. The next instalment picks up where the last left off…</p>
+    </div>
+  </div>
+  <div class="controls">
+    <button id="replay">Replay</button>
+    <label>Speed <select id="speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option><option value="0.1">⅒×</option></select></label>
+    <label>Scrub <input id="scrub" type="range" min="0" max="2600" step="10" value="0"><output id="t">0 ms</output></label>
+    <label><span><input id="dark" type="checkbox"> App in dark mode</span></label>
+    <label><span><input id="loop" type="checkbox" checked> Loop (1 s pause)</span></label>
+    <label>Cover opens to <input data-var="--cover-to" data-unit="deg" type="range" min="-170" max="-80"><output></output></label>
+    <label>Cover thickness <input data-var="--thick" data-unit="cqmin" type="range" min="0" max="4" step="0.1"><output></output></label>
+    <label>Cover duration <input data-var="--cover-dur" data-unit="ms" type="range" min="200" max="1500" step="10"><output></output></label>
+    <label>Pages start <input data-var="--page-at" data-unit="ms" type="range" min="140" max="1200" step="10"><output></output></label>
+    <label>Page gap <input data-var="--page-gap" data-unit="ms" type="range" min="0" max="400" step="10"><output></output></label>
+    <label>Page duration <input data-var="--page-dur" data-unit="ms" type="range" min="150" max="1200" step="10"><output></output></label>
+    <label>Zoom starts <input data-var="--zoom-at" data-unit="ms" type="range" min="400" max="2000" step="10"><output></output></label>
+    <label>Zoom to <input data-var="--zoom-to" data-unit="" type="range" min="1" max="8" step="0.1"><output></output></label>
+    <label>Paper fades in <input data-var="--paper-at" data-unit="ms" type="range" min="400" max="2400" step="10"><output></output></label>
+    <label>Fade to app <input data-var="--fade-at" data-unit="ms" type="range" min="400" max="2600" step="10"><output></output></label>
+    <button id="copy">Copy settings</button>
+  </div>
+  <script type="module">
+    // Take the splash's <style> and markup from the app's own page.
+    const doc = new DOMParser().parseFromString(await (await fetch("index.html", { cache: "no-cache" })).text(), "text/html");
+    const style = [...doc.querySelectorAll("style")].find((s) => s.textContent.includes("#splash"));
+    document.head.append(style);
+    const splash = doc.getElementById("splash");
+    document.getElementById("stage").append(splash);
+
+    const $ = (id) => document.getElementById(id);
+    const anims = () => splash.getAnimations({ subtree: true });
+    const sliders = [...document.querySelectorAll("[data-var]")];
+    let timer;
+
+    function play() {
+      clearTimeout(timer);
+      splash.style.display = "none"; splash.offsetWidth; splash.style.display = "";
+      for (const a of anims()) a.playbackRate = +$("speed").value;
+      Promise.all(anims().map((a) => a.finished))
+        .then(() => { if ($("loop").checked) timer = setTimeout(play, 1000); })
+        .catch(() => {});
+    }
+
+    // Sliders start from index.html's values.
+    const base = getComputedStyle(splash);
+    for (const r of sliders) {
+      r.value = parseFloat(base.getPropertyValue(r.dataset.var));
+      const show = () => {
+        r.nextElementSibling.value = r.value + r.dataset.unit;
+        splash.style.setProperty(r.dataset.var, r.value + r.dataset.unit);
+      };
+      show();
+      r.oninput = show;
+      r.onchange = () => { show(); play(); };
+    }
+
+    $("replay").onclick = play;
+    $("speed").onchange = play;
+    $("dark").onchange = (e) => { $("stage").classList.toggle("dark", e.target.checked); play(); };
+    $("scrub").oninput = () => {
+      clearTimeout(timer);
+      $("loop").checked = false;
+      for (const a of anims()) { a.pause(); a.currentTime = +$("scrub").value; }
+      $("t").value = $("scrub").value + " ms";
+    };
+    $("copy").onclick = () => navigator.clipboard.writeText(sliders.map((r) => `${r.dataset.var}: ${r.value}${r.dataset.unit};`).join("\n"));
+    setInterval(() => {
+      const a = anims()[0];
+      if (a && a.playState === "running") { $("t").value = Math.round(a.currentTime) + " ms"; $("scrub").value = a.currentTime; }
+    }, 50);
+    play();
+  </script>
+</body>
+</html>
