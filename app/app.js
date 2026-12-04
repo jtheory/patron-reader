@@ -289,15 +289,17 @@ async function pool(items, n, fn) {
 }
 
 let syncing = null;
-function sync() {
-  syncing ||= doSync().finally(() => {
+// `manual`: you asked (refresh button, pull down), so chapters about to
+// unlock are asked about again even if that was minutes ago.
+function sync({ manual = false } = {}) {
+  syncing ||= doSync(manual).finally(() => {
     syncing = null;
     setSpinning(false);
   });
   return syncing;
 }
 
-async function doSync() {
+async function doSync(manual) {
   setSpinning(true);
   const firstRun = !(await getMeta("lastSync"));
   const creators = await fetchCreators();
@@ -317,7 +319,7 @@ async function doSync() {
     }
     if (route().name === "feed") render();
     if (!firstRun) {
-      await recheckLocked(c.id, new Set(items.map((it) => it.meta.id)));
+      await recheckLocked(c.id, new Set(items.map((it) => it.meta.id)), manual);
       if (route().name === "feed") render();
     }
   });
@@ -461,33 +463,41 @@ async function fetchPost(postId, campaignId) {
   return shapePost(r.data, cid, includedMap(r));
 }
 
-// Early access: a chapter is often locked for a few weeks, then opened to
-// everyone, oldest first. By then it has dropped off the first page, the only
-// one a refresh fetches, and Patreon gives no sign. So re-check the locked
-// posts at that edge: within EDGE posts of a readable one. When one unlocks,
-// the edge moves on to the next. Each is re-checked at most every few hours.
+// Early access: a chapter is often locked for a while, then opened to
+// everyone, oldest first, at no set time. By then it has dropped off the
+// first page, the only one a refresh fetches, and Patreon gives no sign. So
+// re-check the locked posts at that edge: within EDGE posts of a readable
+// one. "Next up", the locked one straight after a readable one, is asked
+// about on every refresh you make (and every 15 minutes otherwise); the rest
+// of the edge hourly. When one unlocks, the one after it is next up.
 const EDGE = 2;
 const RECHECK_MAX = 4; // per creator, per refresh
-const RECHECK_EVERY = 6 * 3600e3;
+const RECHECK_EDGE = 3600e3;
+const RECHECK_NEXT = 15 * 60e3;
+const RECHECK_NEXT_MANUAL = 60e3; // only so repeated pull-downs don't re-ask at once
 
-async function recheckLocked(campaignId, justFetched) {
+async function recheckLocked(campaignId, justFetched, manual = false) {
   const posts = (await allPosts())
     .filter((x) => x.campaignId === campaignId && !x.billing)
     .sort((a, b) => (a.published || "").localeCompare(b.published || ""));
   const edge = new Set();
+  const nextUp = new Set();
   posts.forEach((p, i) => {
     if (!p.canView) return;
     for (let d = -EDGE; d <= EDGE; d++) {
       const q = posts[i + d];
       if (q && !q.canView && !justFetched.has(q.id)) edge.add(q);
     }
+    const next = posts[i + 1];
+    if (next && !next.canView && !justFetched.has(next.id)) nextUp.add(next);
   });
   const checked = (p) => Date.parse(p.checkedAt || 0) || 0;
+  const every = (p) => (nextUp.has(p) ? (manual ? RECHECK_NEXT_MANUAL : RECHECK_NEXT) : RECHECK_EDGE);
   const now = Date.now();
   const due = [...edge]
-    .filter((p) => now - checked(p) > RECHECK_EVERY)
-    // Never-checked first; then the oldest, which are the next to unlock.
-    .sort((a, b) => checked(a) - checked(b) || (a.published || "").localeCompare(b.published || ""))
+    .filter((p) => now - checked(p) > every(p))
+    // Next up first; then never-checked; then the oldest, the next to unlock.
+    .sort((a, b) => nextUp.has(b) - nextUp.has(a) || checked(a) - checked(b) || (a.published || "").localeCompare(b.published || ""))
     .slice(0, RECHECK_MAX);
   for (const p of due) {
     const at = new Date().toISOString();
@@ -2252,7 +2262,7 @@ function deviceSection() {
 
 function refreshNow() {
   showStatus(null);
-  return sync().then(() => toast("Up to date."), handleError);
+  return sync({ manual: true }).then(() => toast("Up to date."), handleError);
 }
 $("refresh").addEventListener("click", refreshNow);
 
