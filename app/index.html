@@ -13,8 +13,114 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="style.css">
+  <!-- Launch splash: the first frame repeats Android's own splash (icon at
+       76.3vw, centred on the screen, Samsung squircle), then the cover opens,
+       a few pages turn, and the view zooms into the page and fades to the app.
+       Only on a fresh launch of the installed app; ?splash forces it, and
+       ?splash=hold freezes the first frame for lining it up. -->
+  <script>
+    (function () {
+      var q = /[?&]splash(=hold)?\b/.exec(location.search);
+      var fresh = matchMedia("(display-mode: standalone)").matches && !sessionStorage.getItem("splashed");
+      if (!q && !fresh) return;
+      sessionStorage.setItem("splashed", "1");
+      var root = document.documentElement;
+      root.classList.add("splash");
+      if (q && q[1]) root.classList.add("splash-hold");
+      // Android centres its splash on the whole screen, bars included; the page
+      // starts below the status bar, so shift down by half the gap between the
+      // two centres. Status bar ~40% of the bars' combined height.
+      var bars = Math.max(0, screen.height - innerHeight);
+      root.style.setProperty("--splash-dy", (bars * 0.4 - bars / 2) * -1 + "px");
+    })();
+  </script>
+  <style>
+    /* Launch splash. Frame 0 repeats Android's splash: the icon at 76.3% of the
+       screen width, centred, in Samsung's superellipse mask. Times in ms. */
+    #splash { display: none; }
+    .splash #splash {
+      display: block;
+      --cover-at: 140ms; --cover-dur: 650ms; --cover-to: -104deg;
+      --page-at: 520ms; --page-gap: 120ms; --page-dur: 560ms;
+      --zoom-at: 1150ms; --zoom-dur: 650ms; --zoom-to: 3.2;
+      --paper-at: 1400ms; --paper-dur: 400ms;
+      --fade-at: 1800ms; --fade-dur: 250ms;
+      --thick: 1.5cqmin;
+      position: fixed; inset: 0; z-index: 1000; container-type: size;
+      background: #191D1B; pointer-events: none; overflow: hidden;
+      animation: sp-out var(--fade-dur) ease-in var(--fade-at) forwards;
+    }
+    #splash .sp-icon {
+      position: absolute; left: 50%; top: calc(50% + var(--splash-dy, 0px));
+      width: 76.3cqmin; height: 76.3cqmin; translate: -50% -50%;
+      perspective: 95cqmin; transform-style: preserve-3d;
+      /* Zoom into the top page's stem: (173.5, 245) of 512. */
+      transform-origin: 33.9% 47.9%;
+      animation: sp-zoom var(--zoom-dur) cubic-bezier(.55, 0, .9, .45) var(--zoom-at) forwards;
+    }
+    /* Past a modest zoom the view is all paper anyway: fade to the app's paper
+       colour instead of scaling further (big scales make Chrome paint huge layers). */
+    #splash .sp-paper {
+      position: absolute; inset: 0; background: var(--paper); opacity: 0;
+      animation: sp-in var(--paper-dur) ease-in-out var(--paper-at) forwards;
+    }
+    #splash svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    #splash .sp-slice, #splash .sp-page { inset: auto; }
+    #splash .sp-mask { position: absolute; inset: 7.15%; border-radius: 50%; corner-shape: superellipse(1.43); overflow: hidden; }
+    #splash .sp-mask .sp-base { inset: -9.16%; width: 118.32%; height: 118.32%; }
+    #splash .sp-shadow { animation: sp-fade 300ms ease-out var(--cover-at) forwards; }
+
+    /* The cover: slices from the outside face back through its thickness, hinged
+       on the spine (x = 135.6 of 512). Slices behind the face sit below the page
+       plane at rest, so frame 0 is untouched. */
+    #splash .sp-cover {
+      position: absolute; inset: 0; transform-style: preserve-3d;
+      transform-origin: 26.48% 50%;
+      animation: sp-open var(--cover-dur) cubic-bezier(.5, 0, .2, 1) var(--cover-at) both;
+    }
+    #splash .sp-slice { transform: translateZ(calc(0.06cqmin - var(--k) * var(--thick) / 5)); }
+
+    /* Pages (boxes cropped to the page, so smaller GPU layers): copies of the top page, so the stack beneath looks unchanged. */
+    #splash .sp-page {
+      transform-origin: 4.09% 50%;
+      transform: translateZ(calc(0.01cqmin + var(--i) * 0.01cqmin));
+      animation: sp-page var(--page-dur) cubic-bezier(.45, 0, .25, 1) calc(var(--page-at) + var(--i) * var(--page-gap)) both;
+    }
+    #splash .sp-page:nth-of-type(1) { --to: -97deg; }
+    #splash .sp-page:nth-of-type(2) { --to: -93deg; }
+    #splash .sp-page:nth-of-type(3) { --to: -89deg; }
+
+    @keyframes sp-open { from { transform: rotateY(0deg); } to { transform: rotateY(var(--cover-to)); } }
+    @keyframes sp-page {
+      from { transform: translateZ(calc(0.01cqmin + var(--i) * 0.01cqmin)) rotateY(0deg); }
+      to { transform: translateZ(calc(0.01cqmin + var(--i) * 0.01cqmin)) rotateY(var(--to)); }
+    }
+    @keyframes sp-fade { to { opacity: 0; } }
+    @keyframes sp-in { to { opacity: 1; } }
+    @keyframes sp-zoom { to { scale: var(--zoom-to); } }
+    @keyframes sp-out { to { opacity: 0; visibility: hidden; } }
+    @media (prefers-reduced-motion: reduce) {
+      #splash *, #splash *::before { animation: none !important; }
+      #splash { animation-delay: 300ms; }
+    }
+    .splash-hold #splash, .splash-hold #splash * { animation-play-state: paused !important; }
+  </style>
 </head>
 <body>
+  <div id="splash" aria-hidden="true">
+    <div class="sp-icon">
+      <div class="sp-mask"><svg class="sp-base" viewBox="0 0 512 512">
+        <defs><path id="sp-p" d="M150 120H276C338 120 372 160 372 212C372 264 338 304 276 304H226V400H150Z M226 178V246H270C292 246 304 232 304 212C304 192 292 178 270 178Z" fill-rule="evenodd"/></defs>
+        <rect width="512" height="512" fill="#E8EBE3"/>
+        <g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(34 34)"><use href="#sp-p" fill="#1E2522" stroke="#1E2522" stroke-width="6" stroke-linejoin="round"/></g>
+        <path d="M147 117L147 403L147 403L147.1 404L147.2 405L147.3 406L147.4 407L147.5 408L147.7 409L148 410L148.3 411L148.6 412L149 413L149.5 414L150 415L150.7 416L151.4 417L152.2 418L153 419L154 420L155 421L156.2 422L157.4 423L158.7 424L160 425L161.5 426L163 427L164.6 428L166.3 429L168 430L169.7 431L171.5 432L173.4 433L175.3 434L177.2 435L179.1 436L181 437L205 437L171 117Z" fill="#1E2522"/><g transform="translate(28.333 28.333)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g><g transform="translate(22.667 22.667)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g><g transform="translate(17 17)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g><g transform="translate(11.333 11.333)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g><g transform="translate(5.667 5.667)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/>
+        <use class="sp-shadow" href="#sp-p" fill="#1E2522" opacity=".22" transform="translate(150 0) matrix(0.949 0 0 1 0 0) translate(-150 0)"/></g>
+      </svg></div>
+      <svg class="sp-page" style="--i:0;left:25.391%;top:21.094%;width:42.969%;height:53.516%" viewBox="130 108 220 274"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g></svg><svg class="sp-page" style="--i:1;left:25.391%;top:21.094%;width:42.969%;height:53.516%" viewBox="130 108 220 274"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g></svg><svg class="sp-page" style="--i:2;left:25.391%;top:21.094%;width:42.969%;height:53.516%" viewBox="130 108 220 274"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><use href="#sp-p" fill="#FBFCF8" stroke="#1E2522" stroke-width="3.5" stroke-opacity=".8" stroke-linejoin="round" transform="translate(256 260) scale(.965) translate(-256 -260)"/></g></svg>
+      <div class="sp-cover"><svg class="sp-slice" style="--k:0;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#1E2522" stroke="#1E2522" stroke-width="6" stroke-linejoin="round"/><path d="M172 128V392" stroke="#FBFCF8" stroke-opacity=".28" stroke-width="5"/></g></g></svg><svg class="sp-slice" style="--k:1;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#3B4540" stroke="#3B4540" stroke-width="6" stroke-linejoin="round"/></g></g></svg><svg class="sp-slice" style="--k:2;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#3B4540" stroke="#3B4540" stroke-width="6" stroke-linejoin="round"/></g></g></svg><svg class="sp-slice" style="--k:3;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#3B4540" stroke="#3B4540" stroke-width="6" stroke-linejoin="round"/></g></g></svg><svg class="sp-slice" style="--k:4;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#3B4540" stroke="#3B4540" stroke-width="6" stroke-linejoin="round"/></g></g></svg><svg class="sp-slice" style="--k:5;left:24.219%;top:19.141%;width:41.406%;height:60.938%" viewBox="124 98 212 312"><g transform="translate(254 260) scale(0.94) translate(-276 -276)"><g transform="translate(150 0) matrix(0.898 -0.087 0 1 0 0) translate(-150 0)"><use href="#sp-p" fill="#D6DACF" stroke="#1E2522" stroke-width="6" stroke-linejoin="round"/></g></g></svg></div>
+    </div>
+    <div class="sp-paper"></div>
+  </div>
   <header class="bar" id="bar">
     <a class="icon-btn" id="home" href="#/" aria-label="Feed" title="Feed" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5M6.5 9.5V19h4.5v-5h2v5h4.5V9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
