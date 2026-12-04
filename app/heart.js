@@ -8,10 +8,10 @@
 // Tuned in the Scribble heart demo page.
 
 const TUNE = {
-  scribbleMs: 900,   // first pass, while Patreon hasn't answered yet
+  scribbleMs: 420,   // first pass, while Patreon hasn't answered yet
   hurry: 3,          // ...and how much faster it finishes once Patreon has
-  strokesLarge: 12,  // back-and-forth strokes on large hearts
-  strokesSmall: 8,   // ...and small ones (comments, tap controls)
+  strokesLarge: 9,   // back-and-forth strokes on large hearts
+  strokesSmall: 6,   // ...and small ones (comments, tap controls)
   coverage: 1.1,     // pen thickness, relative to stroke spacing
   spill: 4.5,        // how far strokes reach past the outline (viewBox units)
   clip: 1.35,        // ink is clipped to the heart scaled up by this much
