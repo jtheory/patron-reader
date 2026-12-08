@@ -764,7 +764,24 @@ function dayLabel(iso) {
   if (d.getFullYear() !== today.getFullYear()) opts.year = "numeric";
   return d.toLocaleDateString(undefined, opts);
 }
-const fmtDate = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+// When something landed, in local time: "Today at 18:02", "Yesterday at 09:15",
+// "12 Sept at 18:02", or "12 Sept 2025 at 18:02" for earlier years.
+function stamp(iso, lower) {
+  const d = new Date(iso);
+  const today = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(today) - start(d)) / 864e5);
+  let day;
+  if (diff === 0) day = lower ? "today" : "Today";
+  else if (diff === 1) day = lower ? "yesterday" : "Yesterday";
+  else {
+    const opts = { day: "numeric", month: "short" };
+    if (d.getFullYear() !== today.getFullYear()) opts.year = "numeric";
+    day = d.toLocaleDateString(undefined, opts);
+  }
+  return `${day} at ${fmtTime(iso)}`;
+}
 const minutes = (w) => Math.max(1, Math.round(w / 250));
 const wordsOf = (p) => (p.words || 0) + (p.epubWords || 0);
 
@@ -892,13 +909,15 @@ async function renderFeed(creatorId) {
     }
     const unread = p.canView && !readSet[p.id];
     const reading = p.canView && isReading(p.id);
-    const fresh = p.unlockedAt ? "Unlocked" : "";
+    // The day header gives the date; the row gives the time it landed.
+    const when = (p.unlockedAt ? "Unlocked " : "") + fmtTime(sortKey(p));
+    const left = [creator ? "" : byId.get(p.campaignId)?.name, when].filter(Boolean).join(" · ");
     const len = wordsOf(p) > 40 ? minutes(wordsOf(p)) + " min" : "";
     const right = !p.canView
       ? "Locked"
       : reading
         ? h("span", { class: "progress" }, Math.round(pctOf(p.id) * 100) + "% read")
-        : [fresh, len].filter(Boolean).join(", ");
+        : len;
     list.append(
       h(
         "li",
@@ -910,7 +929,7 @@ async function renderFeed(creatorId) {
           h(
             "span",
             { class: "post-meta" },
-            h("span", {}, creator ? "" : byId.get(p.campaignId)?.name),
+            h("span", {}, left),
             h("span", {}, p.liked ? h("span", { class: "liked-mark", role: "img", "aria-label": "Liked" }, heartIcon(true)) : null, right)
           )
         )
@@ -1088,7 +1107,7 @@ async function renderPost(id) {
   article.append(
     h("a", { class: "running-head", href: "#/c/" + p.campaignId }, creator?.name || ""),
     h("h1", {}, p.title),
-    h("p", { class: "dateline" }, fmtDate(p.published) + (p.unlockedAt ? `, unlocked ${fmtDate(p.unlockedAt)}` : "") + (wordsOf(p) > 40 && p.canView ? `, ${minutes(wordsOf(p))} min read` : ""))
+    h("p", { class: "dateline" }, stamp(p.published) + (p.unlockedAt ? `, unlocked ${stamp(p.unlockedAt, true)}` : "") + (wordsOf(p) > 40 && p.canView ? `, ${minutes(wordsOf(p))} min read` : ""))
   );
 
   // Attached files go near the top: sometimes they *are* the chapter.
