@@ -1,6 +1,7 @@
 import { webSpeechEngine, Listener } from "./listen.js";
 import { openEpub, resolve as bookPath } from "./epub.js";
 import { scribbleHeart, likeCount, HEART_D } from "./heart.js";
+import { proofreader, updateDraft, notesIn, unposted } from "./proof.js";
 
 // Patron Reader — a quiet feed of the creators you support on Patreon.
 // No build step, no dependencies. Data flow:
@@ -32,7 +33,10 @@ const LS = {
   set(k, v) {
     try {
       localStorage.setItem("pr." + k, JSON.stringify(v));
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   },
 };
 let settings = { ...DEFAULTS, ...LS.get("settings", {}) };
@@ -40,7 +44,8 @@ const saveSettings = () => LS.set("settings", settings);
 
 let readSet = LS.get("read", {});        // postId -> 1
 let progress = LS.get("progress", {});   // postId -> { pct, i, f } (see readerSpot)
-let drafts = LS.get("drafts", {});       // postId -> unsent comment text
+let drafts = LS.get("drafts", {});       // postId (or postId:commentId, for a reply) -> unsent comment text
+let proofs = LS.get("proofs", {});       // postId -> { fixes, notes }: unsent fixes (see proof.js), and their lines in the draft
 const pctOf = (id) => (typeof progress[id] === "number" ? progress[id] : progress[id]?.pct) || 0;
 // Opened, but stopped partway: neither unread nor finished.
 const isReading = (id) => !!readSet[id] && pctOf(id) > 0.02 && pctOf(id) < 0.95;
@@ -746,6 +751,8 @@ const heartIcon = (liked) => {
   return el;
 };
 
+const PENCIL_SVG = '<svg class="pencil" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5l3 3L8 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+
 const LOCK_SVG = '<svg class="lock" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
 const lockIcon = () => {
   const t = document.createElement("template");
@@ -813,6 +820,7 @@ function setBar(r) {
 }
 
 async function render() {
+  proof.detach(); // finishes a fix still being typed
   const r = route();
   setBar(r);
   if (r.name !== "post") {
@@ -868,7 +876,7 @@ async function renderFeed(creatorId) {
   // Avoid rebuilding (and losing scroll) when a background sync changes nothing visible.
   const key = JSON.stringify([
     creatorId,
-    posts.map((p) => p.id + (readSet[p.id] ? "r" : "") + (isReading(p.id) ? Math.round(pctOf(p.id) * 100) : "") + (p.liked ? "l" : "")),
+    posts.map((p) => p.id + (readSet[p.id] ? "r" : "") + (isReading(p.id) ? Math.round(pctOf(p.id) * 100) : "") + (p.liked ? "l" : "") + (drafts[p.id] ? "d" : "")),
     unreadBy,
     settings.paidOnly,
   ]);
@@ -930,7 +938,7 @@ async function renderFeed(creatorId) {
             "span",
             { class: "post-meta" },
             h("span", {}, left),
-            h("span", {}, p.liked ? h("span", { class: "liked-mark", role: "img", "aria-label": "Liked" }, heartIcon(true)) : null, right)
+            h("span", {}, drafts[p.id] ? h("span", { class: "draft-mark", role: "img", "aria-label": "Unsent comment" }, svgEl(PENCIL_SVG)) : null, p.liked ? h("span", { class: "liked-mark", role: "img", "aria-label": "Liked" }, heartIcon(true)) : null, right)
           )
         )
       )
@@ -1201,6 +1209,7 @@ async function renderPost(id) {
     listenable: !!(speech && p.canView && bodyEl.querySelector(".body > p, .body > blockquote, .body > h2, .body > h3, .body > ul, .body > ol")),
   };
   view.replaceChildren(article);
+  if (p.canView) attachProof(p.id, bodyEl);
   watchEnd(article.querySelector(".reader-nav"));
   article.addEventListener("click", (e) => {
     if (e.target.closest("a, button, input, select, textarea") || drawerOpen()) return;
@@ -1371,6 +1380,48 @@ function autoEpub(p, book) {
   readEpubHere(p, epubs[0]).catch(() => {}); // the Read in app button is still there
 }
 
+// ---------------------------------------------------------------- proofreading
+//
+// Fixes made in the chapter (proof.js) become lines in its comment draft. The
+// draft is plain text, yours to change; a fix only ever touches its own line.
+
+const proof = proofreader({
+  top: () => barHeight(),
+  onMenu: () => hideControls(),
+  onEdit: () => closeDrawer(), // the keyboard needs the room
+  onError: (msg) => toast(msg),
+});
+
+function attachProof(id, bodyEl) {
+  const saved = proofs[id];
+  proof.attach(bodyEl, saved?.fixes || [], (fixes, finished) => {
+    keepFixes(id, fixes, finished ? proof.notes(proofs[id]?.notes || []) : null);
+  });
+  // The app may have been closed in the middle of a fix: catch the draft up.
+  if (saved?.fixes.length) keepFixes(id, saved.fixes, proof.notes(saved.notes));
+}
+
+function keepFixes(id, fixes, notes) {
+  const was = proofs[id]?.notes || [];
+  if (fixes.length || (notes || was).length) proofs[id] = { fixes, notes: notes || was };
+  else delete proofs[id];
+  if (!LS.set("proofs", proofs)) toast("Couldn't save: this device's storage is full.", 5000);
+  if (notes) setDraft(id, updateDraft(drafts[id] || "", was, notes));
+}
+
+function setDraft(key, text) {
+  if ((drafts[key] || "") === text) return;
+  if (text.trim()) drafts[key] = text;
+  else delete drafts[key];
+  if (!LS.set("drafts", drafts)) toast("Couldn't save: this device's storage is full.", 5000);
+  composer?.refresh();
+  current?.react?.paintDraft();
+}
+
+const flushProof = () => proof.flush();
+addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flushProof());
+addEventListener("pagehide", flushProof);
+
 // Like button and comments, at the end of a chapter. The tap controls reach
 // them too, through the returned like() and openComments().
 function reactions(p) {
@@ -1416,8 +1467,19 @@ function reactions(p) {
     $("drawer-title").textContent = label();
   });
   toggle.addEventListener("click", open);
+  // The reminder: a comment not sent yet, with how many fixes are in it.
+  const draft = h("button", { class: "draft-btn", type: "button", onclick: () => open() });
+  const paintDraft = () => {
+    const n = drafts[p.id] ? notesIn(drafts[p.id], proofs[p.id]?.notes || []).length : 0;
+    draft.hidden = !drafts[p.id];
+    draft.replaceChildren(svgEl(PENCIL_SVG), ...(n ? [String(n)] : []));
+    draft.setAttribute("aria-label", "Unsent comment" + (n ? `, ${n} ${n === 1 ? "fix" : "fixes"}` : ""));
+    updateControls();
+  };
+  paintDraft();
   return {
-    el: h("div", { class: "reactions" }, h("div", { class: "reactions-row" }, like, toggle), null),
+    el: h("div", { class: "reactions" }, h("div", { class: "reactions-row" }, like, toggle, draft), null),
+    paintDraft,
     like: (shown, btn) => toggleLike(shown, btn),
     openComments: open,
   };
@@ -1433,6 +1495,7 @@ function reactions(p) {
 
 const drawer = $("drawer");
 let drawerPost = null; // the chapter whose comments the drawer holds
+let composer = null; // its comment box
 const drawerOpen = () => !drawer.hidden;
 
 function openDrawer(p, onCount) {
@@ -1446,6 +1509,7 @@ function openDrawer(p, onCount) {
   drawer.hidden = false;
   document.body.classList.add("has-drawer");
   requestAnimationFrame(() => drawer.classList.add("show"));
+  history.scrollRestoration = "manual"; // closing goes back: stay where you've read to
   history.pushState({ drawer: true }, "", location.href);
 }
 
@@ -1463,6 +1527,7 @@ function hideDrawer() {
 function resetDrawer() {
   hideDrawer();
   drawerPost = null;
+  composer = null;
   $("drawer-body").replaceChildren();
 }
 addEventListener("popstate", () => drawerOpen() && !history.state?.drawer && hideDrawer());
@@ -1482,7 +1547,7 @@ async function loadComments(p, panel, onCount) {
   const list = h("ol", { class: "comment-list" });
   const status = h("p", { class: "comments-note" }, "Loading comments…");
   const more = h("button", { class: "more", type: "button", hidden: true }, "Older comments");
-  const composer = commentComposer(p, async () => {
+  composer = commentComposer(p, async () => {
     // Show what's on Patreon now, including what you just wrote.
     p.comments = (p.comments || 0) + 1;
     await savePosts([{ meta: p }]);
@@ -1490,6 +1555,7 @@ async function loadComments(p, panel, onCount) {
     list.replaceChildren();
     await page(null);
   });
+  const box = composer;
   let next = null;
   const page = async (cursor) => {
     status.hidden = false;
@@ -1497,7 +1563,7 @@ async function loadComments(p, panel, onCount) {
     try {
       const r = await fetchComments(p.id, cursor);
       next = r.next;
-      list.append(...r.comments.map((c) => commentEl(c, composer)));
+      list.append(...r.comments.map((c) => commentEl(c, box)));
       status.hidden = !!list.childElementCount;
       status.textContent = "No comments yet.";
     } catch (e) {
@@ -1566,62 +1632,98 @@ function commentLike(c) {
   return btn;
 }
 
-// One composer per chapter. Reply moves it under that comment; the draft is
-// kept on the device until it's sent.
+// One composer per chapter. Reply moves it under that comment, with a draft
+// of its own (so proofreading notes stay out of replies). Drafts are kept on
+// the device until they're sent.
 function commentComposer(p, onPosted) {
   let parent = null;
   let home = null;
-  const box = h("textarea", { class: "comment-input", rows: "3", placeholder: "Add a comment", "aria-label": "Your comment", maxlength: "10000" });
-  box.value = drafts[p.id] || "";
+  const box = h("textarea", { class: "comment-input", rows: "3", placeholder: "Add a comment", "aria-label": "Your comment" });
   const replying = h("p", { class: "replying", hidden: true });
   const cancel = h("button", { class: "secondary", type: "button", hidden: true }, "Cancel");
   const send = h("button", { class: "primary", type: "button" }, "Post");
   const el = h("div", { class: "composer" }, replying, box, h("div", { class: "composer-actions" }, cancel, send));
-  const setDraft = () => {
-    if (box.value.trim()) drafts[p.id] = box.value;
-    else delete drafts[p.id];
-    LS.set("drafts", drafts);
-    send.disabled = !box.value.trim();
+  const key = () => (parent ? p.id + ":" + parent.id : p.id);
+  let sending = false;
+  const ready = () => (send.disabled = sending || !box.value.trim());
+  const refresh = () => {
+    const text = drafts[key()] || "";
+    // Leave the box alone when only blank space differs: it's being typed in.
+    if (box.value !== text && (text || box.value.trim())) box.value = text;
+    ready();
   };
-  setDraft();
-  box.addEventListener("input", setDraft);
+  refresh();
+  box.addEventListener("input", () => {
+    setDraft(key(), box.value);
+    ready();
+  });
   const reset = () => {
     parent = null;
     replying.hidden = cancel.hidden = true;
     box.placeholder = "Add a comment";
+    box.value = "";
+    refresh();
     if (home) home.prepend(el);
   };
   cancel.addEventListener("click", reset);
   send.addEventListener("click", async () => {
     const text = box.value.trim();
-    if (!text) return;
-    send.disabled = true;
+    if (!text || sending) return;
+    if (text.length > MAX_COMMENT) return toast(`Too long by ${text.length - MAX_COMMENT} characters.`, 4000);
+    const sentAs = key();
+    const notes = parent ? [] : proofs[p.id]?.notes || [];
+    sending = box.readOnly = true;
+    ready();
     send.textContent = "Posting…";
     try {
       await postComment(p.id, text, parent?.id);
-      box.value = "";
-      setDraft();
+      sending = box.readOnly = false;
+      if (sentAs === p.id) sentNotes(p.id, text, notes);
+      else setDraft(sentAs, "");
       reset();
       toast("Comment posted.");
       await onPosted();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Couldn't reach Patreon.", 4000);
     }
+    sending = box.readOnly = false;
     send.textContent = "Post";
-    send.disabled = !box.value.trim();
+    ready();
   });
   return {
     el,
+    refresh,
     replyTo(c, li) {
+      if (sending) return;
       home ||= el.parentNode;
       parent = c;
       replying.textContent = "Replying to " + c.name;
       replying.hidden = cancel.hidden = false;
       box.placeholder = "Write a reply";
+      box.value = "";
+      refresh();
       li.append(el);
       box.focus();
     },
   };
+}
+
+const MAX_COMMENT = 10000;
+
+// The comment is on Patreon: its fixes are done with. Any made while it was
+// being sent start the next draft; any whose line you'd deleted stay marked.
+function sentNotes(id, text, notes) {
+  const posted = notesIn(text, notes);
+  const left = unposted(proofs[id]?.fixes || [], posted);
+  const here = current?.post.id === id;
+  if (here) proof.replace(left);
+  const now = here ? proof.notes([]) : [];
+  const old = notes.filter((n) => !posted.includes(n));
+  if (left.length) proofs[id] = { fixes: left, notes: now };
+  else delete proofs[id];
+  LS.set("proofs", proofs);
+  const fresh = now.filter((n) => !old.some((o) => o.left === n.left));
+  setDraft(id, updateDraft("", [], fresh));
 }
 
 // ---------------------------------------------------------------- listening
@@ -1629,6 +1731,14 @@ function commentComposer(p, onPosted) {
 const speech = webSpeechEngine();
 let listening = null;     // { postId, listener }
 let wakeLock = null;
+
+// As the author wrote it, without your fixes.
+function originalText(el) {
+  if (!el.querySelector("ins")) return el.textContent;
+  const copy = el.cloneNode(true);
+  copy.querySelectorAll("ins").forEach((x) => x.remove());
+  return copy.textContent;
+}
 
 const blockEls = () => [...(view.querySelector(".body")?.children || [])];
 
@@ -1650,7 +1760,7 @@ function startListening(p, index) {
   listener.voice = settings.voice;
   listener.lang = settings.voiceLang || speech.voices().find((v) => v.id === settings.voice)?.lang || "";
   listening = { postId: p.id, title: p.title, listener };
-  listener.start(blockEls().map((el) => (el.tagName === "IMG" || el.tagName === "HR" ? "" : el.textContent)), index);
+  listener.start(blockEls().map((el) => (el.tagName === "IMG" || el.tagName === "HR" ? "" : originalText(el))), index);
 }
 
 // Re-render of the same post while listening: point the highlight at the new DOM.
@@ -1786,6 +1896,7 @@ function updateControls() {
   $("ct-play").setAttribute("aria-label", isPlaying() ? "Pause" : "Listen");
   const p = current?.react ? current.post : null;
   $("ct-like").hidden = $("ct-comments").hidden = !p;
+  $("ct-comments").classList.toggle("has-draft", !!(p && drafts[p.id]));
   if (p) {
     $("ct-like").setAttribute("aria-pressed", String(!!p.liked));
     $("ct-like").setAttribute("aria-label", p.liked ? "Unlike" : "Like");
@@ -2085,7 +2196,7 @@ function signOutButton() {
   btn.addEventListener("click", async () => {
     if (Date.now() - armed > 4000) {
       armed = Date.now();
-      btn.textContent = "Tap again to sign out";
+      btn.textContent = Object.keys(drafts).length ? "Tap again: deletes unsent comments" : "Tap again to sign out";
       setTimeout(() => Date.now() - armed >= 4000 && (btn.textContent = "Sign out on this device"), 4100);
       return;
     }
@@ -2347,7 +2458,7 @@ else if (route().name !== "settings") location.hash = "#/settings";
 // "App updated": fingerprint our own code; if it changed since last launch, say so.
 (async () => {
   try {
-    const parts = await Promise.all(["app.js", "listen.js", "epub.js", "style.css", "index.html"].map((f) => fetch(f, { cache: "no-cache" }).then((r) => r.text())));
+    const parts = await Promise.all(["app.js", "listen.js", "epub.js", "proof.js", "style.css", "index.html"].map((f) => fetch(f, { cache: "no-cache" }).then((r) => r.text())));
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\n")));
     const build = [...new Uint8Array(digest)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
     const seen = LS.get("build", null);

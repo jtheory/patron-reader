@@ -233,6 +233,7 @@ main { max-width: calc(var(--measure) + 2 * var(--gutter)); margin: 0 auto; }
 /* Hearts: an outline until liked, then filled red (white-edged in dark mode). */
 .heart { width: 1.25em; height: 1.25em; flex: none; vertical-align: -.25em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .heart.on { fill: var(--heart); stroke: var(--heart-edge); stroke-width: 1.4; }
+.draft-mark .pencil { width: 1.1em; height: 1.1em; vertical-align: -.2em; margin-right: .35em; color: var(--accent); }
 .liked-mark .heart { width: 1em; height: 1em; vertical-align: -.12em; margin-right: .3em; }
 
 /* Animated like heart (heart.js): ink scribbled over the outline, then the
@@ -422,6 +423,91 @@ main { max-width: calc(var(--measure) + 2 * var(--gutter)); margin: 0 auto; }
 .like[aria-pressed="true"] { border-color: var(--heart); }
 .like:active, .comments-toggle:active { background: var(--wash); }
 
+.draft-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 2.75rem;
+  padding: .45rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.draft-btn .pencil { width: 1.2rem; height: 1.2rem; }
+
+/* ---------- reader: proofreading (proof.js) ---------- */
+
+:root { --del: #B3261E; --new: #0B6B3A; --sel: #C9DBF7; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --del: #E08F8F; --new: #8FD3A4; --sel: #34507C; }
+}
+:root[data-theme="dark"] { --del: #E08F8F; --new: #8FD3A4; --sel: #34507C; }
+
+@media (pointer: coarse) {
+  .pf-text { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+::highlight(pf-sel) { background: var(--sel); color: var(--ink); }
+::highlight(pf-new) { color: var(--new); text-decoration: underline 1px; }
+.pf-text del, .pf-text ins {
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  cursor: pointer;
+}
+.pf-text del { color: var(--del); text-decoration: line-through 2px; }
+.pf-text ins { color: var(--new); text-decoration: underline 1px; text-underline-offset: .2em; }
+.pf-text del + ins { margin-left: .25em; }
+
+/* While editing: the sentence stays bright, the rest steps back. */
+.reader { transition: color .15s; }
+.reader.pf-editing { color: color-mix(in srgb, var(--ink) 38%, var(--paper)); padding-bottom: 70vh; }
+.pf-editing .pf-text del, .pf-editing .pf-text ins { opacity: .4; }
+.pf-edit, .pf-edit:focus-visible {
+  outline: 0;
+  border-radius: 2px;
+  background: var(--wash);
+  box-shadow: 0 0 0 .15em var(--wash);
+  color: var(--ink);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pf-edit::selection, .pf-edit ::selection { background: var(--sel); color: var(--ink); }
+.pf-edit:empty::before { content: "\200b"; }
+
+.pf-grip { position: absolute; z-index: 3; width: 44px; height: 44px; margin-left: -22px; touch-action: none; cursor: grab; }
+.pf-grip::after { content: ""; position: absolute; top: 0; width: 20px; height: 20px; background: var(--accent); }
+.pf-grip-0::after { right: 22px; border-radius: 50% 0 50% 50%; }
+.pf-grip-1::after { left: 22px; border-radius: 0 50% 50% 50%; }
+.pf-menu {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .3);
+  font-size: 1rem;
+  line-height: 1.2;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pf-menu > * {
+  display: flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0 1rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pf-menu > :first-child { font-weight: 700; }
+.pf-menu svg { width: 1.25rem; height: 1.25rem; }
+
 /* ---------- comments drawer ---------- */
 
 .drawer {
@@ -496,6 +582,9 @@ body.has-drawer main { padding-bottom: min(62dvh, 36rem); }
   background: var(--wash);
   font-size: 1rem;
   resize: vertical;
+  field-sizing: content; /* grows with the text */
+  min-height: 5.5rem;
+  max-height: 40dvh;
 }
 .composer-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
 .composer-actions .secondary { margin: 0; }
@@ -778,6 +867,8 @@ html { overscroll-behavior-y: contain; } /* our pull-to-refresh, not the browser
 .ct-icon svg { width: 1.3rem; height: 1.3rem; }
 .ct-icon .heart { vertical-align: 0; }
 .ct-icon:active { background: var(--wash); }
+.ct-icon.has-draft { position: relative; }
+.ct-icon.has-draft::after { content: ""; position: absolute; top: 0; right: 0; width: .65rem; height: .65rem; border-radius: 50%; background: var(--accent); }
 .ct-play, .ct-icon, .ct-group { flex: none; }
 
 .ct-group {
