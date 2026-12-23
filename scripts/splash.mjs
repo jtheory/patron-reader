@@ -39,7 +39,7 @@ const COVER_BOX = [124, 98, 212, 312]; // the cover after its skew, plus stroke
 const PAGE_BOX = [130, 108, 220, 274]; // the top page
 
 // ---- Page content: paragraphs of grey lines around a heart ----
-const PAGES = 5; // turning pages; keep --pages in index.html's CSS the same
+const PAGES = 7; // turning pages; keep --pages in index.html's CSS the same
 
 // Where a row at height y lies inside the P, inset by m: one or two [x0, x1]
 // spans (two where the counter splits the row).
@@ -94,7 +94,7 @@ const HEART = "M0 3.6C-1.6-.6-8-1.2-8 3.4C-8 7.6-2.8 10.4 0 13.4C2.8 10.4 8 7.6 
 // The heart's [x, y, size] on each page (one entry per page, and one for the
 // page that stays), growing as it climbs the right side of the bowl: away from
 // the spine, where the turning pages would hide it.
-const HEART_PATH = [[300, 286, 14], [322, 262, 18], [336, 230, 22], [336, 198, 26], [320, 166, 32], [290, 151, 38]];
+const HEART_PATH = [[300, 286, 14], [314, 270, 17], [328, 250, 20], [336, 228, 23], [336, 204, 26], [332, 182, 29], [318, 164, 33], [290, 151, 38]];
 
 // Page k's content (k = PAGES is the page left showing): text flows around the heart.
 function frame(k) {
