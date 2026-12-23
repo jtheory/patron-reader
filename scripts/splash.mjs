@@ -29,12 +29,17 @@ const n = (v) => +v.toFixed(2);
 const pc = (v) => `${n(v / 5.12)}%`;
 // An SVG cropped to `box` (icon units), so the GPU layer is no bigger than its content.
 const layer = (cls, vars, [x, y, w, h], inner) =>
-  `<svg class="${cls}" style="${vars};left:${pc(x)};top:${pc(y)};width:${pc(w)};height:${pc(h)}" viewBox="${x} ${y} ${w} ${h}">${ICON}${inner}</g></svg>`;
+  `<svg class="${cls}" style="${vars ? vars + ";" : ""}left:${pc(x)};top:${pc(y)};width:${pc(w)};height:${pc(h)}" viewBox="${x} ${y} ${w} ${h}">${ICON}${inner}</g></svg>`;
+// The same in a <div>: Chrome runs a div's transform and opacity animations on
+// the GPU, but not those of an <svg> element (they'd wait on the main thread,
+// which is busy starting the app).
+const divLayer = (cls, vars, [x, y, w, h], inner) =>
+  `<div class="${cls}" style="${vars ? vars + ";" : ""}left:${pc(x)};top:${pc(y)};width:${pc(w)};height:${pc(h)}"><svg viewBox="${x} ${y} ${w} ${h}">${ICON}${inner}</g></svg></div>`;
 const COVER_BOX = [124, 98, 212, 312]; // the cover after its skew, plus stroke
 const PAGE_BOX = [130, 108, 220, 274]; // the top page
 
 // ---- Page content: paragraphs of grey lines around a heart ----
-const PAGES = 7; // turning pages; keep --pages in index.html's CSS the same
+const PAGES = 5; // turning pages; keep --pages in index.html's CSS the same
 
 // Where a row at height y lies inside the P, inset by m: one or two [x0, x1]
 // spans (two where the counter splits the row).
@@ -86,18 +91,22 @@ function drawLine(l, gap) {
   }).join("");
 }
 const HEART = "M0 3.6C-1.6-.6-8-1.2-8 3.4C-8 7.6-2.8 10.4 0 13.4C2.8 10.4 8 7.6 8 3.4C8-1.2 1.6-.6 0 3.6Z";
-// The heart's [x, y, size] on each page, growing up the stem, then out into
-// the top of the bowl; one entry per page including the one that stays.
-const HEART_PATH = [[188, 368, 14], [188, 338, 18], [188, 306, 22], [188, 276, 27], [188, 244, 31], [188, 212, 35], [190, 182, 38], [236, 156, 44]];
+// The heart's [x, y, size] on each page (one entry per page, and one for the
+// page that stays), growing as it climbs the right side of the bowl: away from
+// the spine, where the turning pages would hide it.
+const HEART_PATH = [[300, 286, 14], [322, 262, 18], [336, 230, 22], [336, 198, 26], [320, 166, 32], [290, 151, 38]];
 
 // Page k's content (k = PAGES is the page left showing): text flows around the heart.
 function frame(k) {
   const [hx, hy, size] = HEART_PATH[Math.round((k / PAGES) * (HEART_PATH.length - 1))];
   const gap = [hx - size / 2 - 7, hx + size / 2 + 7];
+  // An outline, like a glyph in the text rather than a blot: its stroke stays
+  // about as heavy as a line of text whatever the heart's size.
+  const s = size / 16;
   return layout(k).map((l) => drawLine(l, Math.abs(l.y - hy) < size / 2 + 6 ? gap : null)).join("") +
-    `<path d="${HEART}" fill="#4A524E" transform="translate(${hx} ${hy}) scale(${n(size / 16)}) translate(0 -6.1)"/>`;
+    `<path d="${HEART}" fill="none" stroke="${INK}" stroke-opacity=".6" stroke-width="${n(2.6 / s)}" stroke-linejoin="round" transform="translate(${hx} ${hy}) scale(${n(s)}) translate(0 -6.1)"/>`;
 }
-const ink = (k) => `<g class="sp-ink" transform="${PAGE_T}">${frame(k)}</g>`;
+const ink = (k) => `<g transform="${PAGE_T}">${frame(k)}</g>`;
 
 // ---- Assemble ----
 const stack = ["28.333", "22.667", "17", "11.333", "5.667"].map((d) => `<g transform="translate(${d} ${d})">${page}</g>`).join("");
@@ -117,10 +126,11 @@ const markup = `<div id="splash" aria-hidden="true">
         <defs><path id="sp-p" d="${P}" fill-rule="evenodd"/></defs>
         <rect width="512" height="512" fill="#E8EBE3"/>
         ${ICON}<g transform="translate(34 34)"><use href="#sp-p" fill="${INK}" stroke="${INK}" stroke-width="6" stroke-linejoin="round"/></g>
-        <path d="${SPINE}" fill="${INK}"/>${stack}${page}${ink(PAGES)}
+        <path d="${SPINE}" fill="${INK}"/>${stack}${page}
         <use class="sp-shadow" href="#sp-p" fill="${INK}" opacity=".22" transform="translate(150 0) matrix(0.949 0 0 1 0 0) translate(-150 0)"/></g>
       </svg></div>
-${Array.from({ length: PAGES }, (_, i) => `      ${layer("sp-page", `--i:${i}`, PAGE_BOX, page + ink(i))}`).join("\n")}
+      ${divLayer("sp-top", "", PAGE_BOX, ink(PAGES))}
+${Array.from({ length: PAGES }, (_, i) => `      ${divLayer("sp-page", `--i:${i}`, PAGE_BOX, page + ink(i))}`).join("\n")}
       <div class="sp-cover">${Array.from({ length: SLICES }, (_, k) => slice(k)).join("")}</div>
     </div>
     <div class="sp-paper"></div>
