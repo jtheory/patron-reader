@@ -344,6 +344,25 @@ main { max-width: calc(var(--measure) + 2 * var(--gutter)); margin: 0 auto; }
   cursor: pointer;
 }
 .file-read:disabled { opacity: .6; cursor: progress; }
+/* After the post's text: open the attached ePub right there. */
+.epub-open { display: grid; gap: .5rem; margin-top: 1.75rem; }
+.epub-open:empty { display: none; }
+.read-here {
+  display: grid;
+  gap: .15rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: .7rem .9rem;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: none;
+  color: var(--accent);
+  font-size: 1.0625rem;
+  text-align: center;
+  cursor: pointer;
+}
+.read-here .file-size { white-space: normal; overflow-wrap: anywhere; }
+.read-here:disabled { opacity: .6; cursor: progress; }
 
 .body {
   line-height: 1.65;

@@ -1121,14 +1121,15 @@ async function renderPost(id) {
   // Attached files go near the top: sometimes they *are* the chapter.
   const book = p.canView ? await getBody(epubKey(id)) : null; // an ePub read in the app
   const filesEl = h("div", { class: "files" });
+  // An ePub not opened yet is offered again where the post's text ends, and
+  // opens right there. (Outside .body: saved places count .body's children.)
+  const openHere = h("div", { class: "epub-open" });
+  let hasIntro = false; // the post has text or pictures of its own
   const showFiles = (files) => {
-    filesEl.replaceChildren(...(files || []).map((f) => fileButton(p, f, book?.fileId === f.id)));
+    filesEl.replaceChildren(...(files || []).map((f) => fileButton(p, f, { open: book?.fileId === f.id, hasIntro })));
+    openHere.replaceChildren(...(hasIntro ? files || [] : []).filter((f) => isEpub(f) && f.id !== book?.fileId).map((f) => readHereButton(p, f, !!book)));
   };
-  if (p.canView) {
-    article.append(filesEl);
-    showFiles(p.files);
-  }
-
+  if (p.canView) article.append(filesEl);
 
   const bodyEl = h("div", { class: "body" });
   let showPics = () => {};
@@ -1147,6 +1148,8 @@ async function renderPost(id) {
     const cover = pics.firstChild;
     bodyEl.append(pics);
     if (content) bodyEl.append(content);
+    hasIntro = !!(cover || bodyEl.textContent.trim() || hasOwn);
+    showFiles(p.files);
     if (book) {
       try {
         bodyEl.append(h("hr", { class: "epub-start" }), await renderEpub(book.data));
@@ -1162,7 +1165,7 @@ async function renderPost(id) {
     bodyEl.append(h("p", { class: "locked-note" }, "Your current tier doesn't include this post."));
     recheckOpen(p);
   }
-  article.append(bodyEl);
+  article.append(bodyEl, openHere);
   // Saved before files (or an image post's pictures) were synced: look them up once.
   if (p.canView && (!p.files || (!p.images && p.image))) fetchExtras(p.id).then(async ({ files, images }) => {
     Object.assign(p, { files, images });
@@ -1282,7 +1285,7 @@ async function openLinkedPost(id, href, campaignId) {
   else location.href = href;
 }
 
-function fileButton(p, f, reading) {
+function fileButton(p, f, { open, hasIntro }) {
   const btn = h(
     "button",
     { class: "file", type: "button", "aria-label": "Download " + f.name },
@@ -1300,22 +1303,40 @@ function fileButton(p, f, reading) {
     btn.disabled = false;
   });
   if (!isEpub(f)) return btn;
-  // ePubs can also be read right here, below the post.
-  const read = h("button", { class: "file-read", type: "button" }, reading ? "Read below ↓" : "Read in app");
+  // ePubs can also be read right here, below the post. From up here that means
+  // jumping past the post's own text, so the button says so.
+  const read = h("button", { class: "file-read", type: "button" }, hasIntro ? "Skip to chapter ↓" : "Read chapter ↓");
   read.addEventListener("click", async () => {
-    if (reading) return scrollToBook();
-    read.disabled = true;
-    read.textContent = "Opening…";
-    try {
-      await readEpubHere(p, f);
-      scrollToBook();
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Couldn't open that ePub: " + e.message, 5000);
-      read.disabled = false;
-      read.textContent = "Read in app";
-    }
+    if (open || (await openFrom(read, p, f))) scrollToBook();
   });
   return h("div", { class: "file-row" }, btn, read);
+}
+
+// At the end of the post's text: the chapter opens in the button's place, so you
+// just read on. With another ePub already open, this one replaces it: go to its start.
+function readHereButton(p, f, replaces) {
+  const btn = h("button", { class: "read-here", type: "button" }, h("span", {}, "Read chapter"), h("span", { class: "file-size" }, f.name));
+  btn.addEventListener("click", async () => {
+    if ((await openFrom(btn, p, f)) && replaces) scrollToBook();
+  });
+  return btn;
+}
+
+// Open an ePub from a button, which shows progress. True once it's on screen.
+async function openFrom(btn, p, f) {
+  const label = btn.firstElementChild || btn;
+  const text = label.textContent;
+  btn.disabled = true;
+  label.textContent = "Opening…";
+  try {
+    await readEpubHere(p, f);
+    return route().name === "post" && route().id === p.id;
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : "Couldn't open that ePub: " + e.message, 5000);
+    btn.disabled = false;
+    label.textContent = text;
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- ePubs in the reader
@@ -1362,7 +1383,22 @@ async function readEpubHere(p, f) {
   await idb("bodies", "readwrite", (s) => s.put({ fileId: f.id, name: f.name, data }, epubKey(p.id)));
   p.epubWords = book.chapters.reduce((n, c) => n + countWords(c.html.replace(/<[^>]+>/g, " ")), 0);
   await savePosts([{ meta: p }]);
-  if (route().name === "post" && route().id === p.id) await render();
+  if (route().name === "post" && route().id === p.id) await renderInPlace(p.id);
+}
+
+// Redraw the post with its ePub added below, without moving what's on screen.
+// The saved place can't be used as it is: at the end of the post's text it says
+// "read to the end", which would now be the end of the chapter.
+async function renderInPlace(id) {
+  clearTimeout(saveTimer);
+  const y = scrollY;
+  const first = view.querySelector(".body")?.firstElementChild;
+  const inText = first && first.getBoundingClientRect().top < barHeight() + 8;
+  if (inText) progress[id] = { ...readerSpot(), pct: 0 };
+  else delete progress[id]; // still at the title
+  LS.set("progress", progress);
+  await render();
+  if (!inText) scrollTo(0, y);
 }
 
 function scrollToBook() {
@@ -1377,7 +1413,7 @@ function scrollToBook() {
 function autoEpub(p, book) {
   const epubs = (p.files || []).filter(isEpub);
   if (book || epubs.length !== 1 || (p.words || 0) > 400 || !navigator.onLine) return;
-  readEpubHere(p, epubs[0]).catch(() => {}); // the Read in app button is still there
+  readEpubHere(p, epubs[0]).catch(() => {}); // the Read chapter button is still there
 }
 
 // ---------------------------------------------------------------- proofreading
