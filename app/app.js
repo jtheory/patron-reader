@@ -1240,6 +1240,7 @@ async function renderPost(id) {
   // to the end opens at the end (to recall how it ended, or check it's
   // done); one never opened, at the top.
   const saved = progress[id];
+  visit = { id, at: Date.now(), spot: typeof saved === "object" ? saved : { i: 0, f: 0, pct: pctOf(id) }, words: wordsOf(p) };
   const atTop = !saved?.i && !saved?.f && !saved?.pct; // nothing to restore
   restoreReader(typeof saved === "object" && !atTop ? (saved.pct < 0.97 ? saved : { end: true }) : null);
   if (p.canView && p.files) autoEpub(p, book);
@@ -2080,12 +2081,23 @@ function restoreReader(spot) {
 }
 for (const ev of ["touchstart", "wheel", "keydown"]) addEventListener(ev, () => (pinUntil = 0), { passive: true });
 
+// Jumping to the end (say, to tap the heart there) isn't reading it: if you got
+// there far faster than anyone reads (20 times the usual speed), the bookmark
+// stays where it was when you opened the chapter. Short posts always count.
+let visit = null; // { id, at, spot, words } for the chapter on screen
+function skippedToEnd(id, spot) {
+  if (!visit || visit.id !== id || !(spot?.pct >= 0.95)) return false;
+  const unread = visit.words * (1 - (visit.spot.pct || 0));
+  return unread > 400 && Date.now() - visit.at < (unread / 250) * 6e4 / 20;
+}
+
 function saveSpot() {
   const r = route();
   const here = { hash: location.hash || "#/", at: Date.now() };
   if (r.name === "post") {
     // While a restore is still settling, keep the saved spot rather than re-measuring.
-    const spot = Date.now() < pinUntil ? progress[r.id] : readerSpot();
+    let spot = Date.now() < pinUntil ? progress[r.id] : readerSpot();
+    if (skippedToEnd(r.id, spot)) spot = visit.spot;
     if (spot) {
       progress[r.id] = spot;
       LS.set("progress", progress);
