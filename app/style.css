@@ -211,20 +211,24 @@ main { max-width: calc(var(--measure) + 2 * var(--gutter)); margin: 0 auto; }
   border-radius: 50%;
   background: var(--accent);
 }
-/* Started but not finished: ink title like unread, a hollow ring instead of the blot. */
+/* Opened but not finished: ink title like unread, and a bar for how far in. */
 .post-row.reading .post-title { color: var(--ink); }
-.post-row.reading a::before {
+.progress-bar {
+  display: block;
+  height: 4px;
+  margin-top: .5rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--quiet) 35%, var(--paper));
+  overflow: hidden;
+}
+.progress-bar::before {
   content: "";
-  position: absolute;
-  left: calc(var(--gutter) - .6rem);
-  top: 1.1rem;
-  width: .55rem;
-  height: .55rem;
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent);
-  /* filled from the bottom as you read */
-  background: linear-gradient(to top, var(--accent) var(--pct, 50%), transparent var(--pct, 50%));
+  display: block;
+  width: var(--pct);
+  min-width: 6px; /* opened and closed again: still a visible start */
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
 }
 .post-row.locked .post-title { color: var(--locked); font-weight: 400; }
 .post-row.locked .post-meta { color: var(--locked); }

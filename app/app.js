@@ -47,8 +47,9 @@ let progress = LS.get("progress", {});   // postId -> { pct, i, f } (see readerS
 let drafts = LS.get("drafts", {});       // postId (or postId:commentId, for a reply) -> unsent comment text
 let proofs = LS.get("proofs", {});       // postId -> { fixes, notes }: unsent fixes (see proof.js), and their lines in the draft
 const pctOf = (id) => (typeof progress[id] === "number" ? progress[id] : progress[id]?.pct) || 0;
-// Opened, but stopped partway: neither unread nor finished.
-const isReading = (id) => !!readSet[id] && pctOf(id) > 0.02 && pctOf(id) < 0.95;
+// Opened, but not finished, even if closed again right away (0%). Posts with
+// no saved place were only marked as read, so they count as finished.
+const isReading = (id) => !!readSet[id] && progress[id] != null && pctOf(id) < 0.95;
 
 function applyLook() {
   const root = document.documentElement;
@@ -844,7 +845,10 @@ addEventListener("hashchange", () => {
     const id = lastHash.slice(4);
     const spot = progress[id];
     // readerSpot() would now read the new view, so this was saved on scroll already.
-    if (!spot) progress[id] = { i: 0, f: 0, pct: 0 };
+    if (!spot) {
+      progress[id] = { i: 0, f: 0, pct: 0 };
+      LS.set("progress", progress);
+    }
   }
   lastHash = location.hash;
   render().then(() => {
@@ -921,10 +925,11 @@ async function renderFeed(creatorId) {
     const when = (p.unlockedAt ? "Unlocked " : "") + fmtTime(sortKey(p));
     const left = [creator ? "" : byId.get(p.campaignId)?.name, when].filter(Boolean).join(" · ");
     const len = wordsOf(p) > 40 ? minutes(wordsOf(p)) + " min" : "";
+    const pct = Math.round(pctOf(p.id) * 100);
     const right = !p.canView
       ? "Locked"
       : reading
-        ? h("span", { class: "progress" }, Math.round(pctOf(p.id) * 100) + "% read")
+        ? h("span", { class: "progress" }, len ? minutes(wordsOf(p) * (1 - pctOf(p.id))) + " min left" : pct + "% read")
         : len;
     list.append(
       h(
@@ -932,14 +937,15 @@ async function renderFeed(creatorId) {
         { class: "post-row" + (unread ? " unread" : "") + (reading ? " reading" : "") + (p.canView ? "" : " locked") },
         h(
           "a",
-          { href: "#/p/" + p.id, "data-post": p.id, style: reading ? `--pct:${Math.round(pctOf(p.id) * 100)}%` : null },
+          { href: "#/p/" + p.id, "data-post": p.id },
           h("span", { class: "post-title" }, p.canView ? null : lockIcon(), p.title),
           h(
             "span",
             { class: "post-meta" },
             h("span", {}, left),
             h("span", {}, drafts[p.id] ? h("span", { class: "draft-mark", role: "img", "aria-label": "Unsent comment" }, svgEl(PENCIL_SVG)) : null, p.liked ? h("span", { class: "liked-mark", role: "img", "aria-label": "Liked" }, heartIcon(true)) : null, right)
-          )
+          ),
+          reading ? h("span", { class: "progress-bar", role: "img", "aria-label": pct + "% read", style: `--pct:${pct}%` }) : null
         )
       )
     );
@@ -1006,7 +1012,9 @@ async function openPostMenu(id) {
     if (!readSet[id]) {
       items.push(item("Mark as read", () => {
         readSet[id] = 1;
+        delete progress[id]; // no saved place: finished, not partly read
         LS.set("read", readSet);
+        LS.set("progress", progress);
       }));
     } else {
       if (isReading(id)) {
@@ -1214,6 +1222,8 @@ async function renderPost(id) {
   view.replaceChildren(article);
   if (p.canView) attachProof(p.id, bodyEl);
   watchEnd(article.querySelector(".reader-nav"));
+  // A picture arriving changes how much of the post is on screen.
+  for (const ev of ["load", "error"]) article.addEventListener(ev, queueSave, true);
   article.addEventListener("click", (e) => {
     if (e.target.closest("a, button, input, select, textarea") || drawerOpen()) return;
     if (String(getSelection()).length) return; // selecting text, not tapping
@@ -1230,7 +1240,8 @@ async function renderPost(id) {
   // to the end opens at the end (to recall how it ended, or check it's
   // done); one never opened, at the top.
   const saved = progress[id];
-  restoreReader(typeof saved === "object" ? (saved.pct < 0.97 ? saved : { end: true }) : null);
+  const atTop = !saved?.i && !saved?.f && !saved?.pct; // nothing to restore
+  restoreReader(typeof saved === "object" && !atTop ? (saved.pct < 0.97 ? saved : { end: true }) : null);
   if (p.canView && p.files) autoEpub(p, book);
 }
 
@@ -1826,7 +1837,7 @@ function highlight(i, follow = true) {
   // Listening moves the bookmark too, so reading picks up where listening left off.
   if (listening) {
     const max = document.documentElement.scrollHeight - innerHeight;
-    progress[listening.postId] = { i, f: 0, pct: max > 0 ? +(el.offsetTop / max).toFixed(3) : 0 };
+    progress[listening.postId] = { i, f: 0, pct: i === blockEls().length - 1 ? 1 : max > 0 ? Math.min(1, +(el.offsetTop / max).toFixed(3)) : 0 };
     LS.set("progress", progress);
   }
   if (!follow) return;
@@ -2021,12 +2032,22 @@ addEventListener("scroll", () => {
 
 const barHeight = () => $("bar").getBoundingClientRect().height;
 
+// Has the end of the post's text been reached? (A short post may fit on the
+// screen whole, with nothing to scroll.) Not while pictures are still loading,
+// nor when the chapter is an ePub that hasn't been opened.
+function endInView() {
+  const body = view.querySelector(".body");
+  if (!body || body.getBoundingClientRect().bottom > innerHeight) return false;
+  if ([...body.querySelectorAll("img")].some((img) => !img.complete)) return false;
+  return !current?.post.files?.some(isEpub) || !!body.querySelector(".epub-start");
+}
+
 function readerSpot() {
   const blocks = view.querySelector(".body")?.children;
   if (!blocks) return null;
   const top = barHeight() + 8;
   const max = document.documentElement.scrollHeight - innerHeight;
-  const pct = max > 0 ? +(scrollY / max).toFixed(3) : 0;
+  const pct = endInView() ? 1 : max > 0 ? +(scrollY / max).toFixed(3) : 0;
   for (let i = 0; i < blocks.length; i++) {
     const r = blocks[i].getBoundingClientRect();
     if (r.bottom > top) return { i, f: r.height ? +Math.max(0, (top - r.top) / r.height).toFixed(3) : 0, pct };
@@ -2077,11 +2098,12 @@ function saveSpot() {
 }
 
 let saveTimer;
-addEventListener("scroll", () => {
+function queueSave() {
   if (Date.now() < pinUntil) return; // don't save while we're still restoring
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveSpot, 250);
-}, { passive: true });
+}
+addEventListener("scroll", queueSave, { passive: true });
 // Save immediately when the app is backgrounded; it may never come back to life.
 addEventListener("visibilitychange", () => document.visibilityState === "hidden" && saveSpot());
 addEventListener("pagehide", saveSpot);

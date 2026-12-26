@@ -3,7 +3,7 @@
 A calm, mobile-first reader for the creators you support on Patreon. Just their posts, newest first, in a reading view built for long chapters. No discovery feed, no recommendations.
 
 - One chronological feed across all your creators, or one creator at a time
-- Unread markers (and a half-filled ring for chapters you're partway through), and "Next chapter" at the end of each post
+- Unread markers (and a progress bar with the minutes left for chapters you've opened but not finished), and "Next chapter" at the end of each post
 - Attached files (ePub, PDF…) listed at the top of the chapter, one tap to download; ePubs open right where the post's text ends, so you just read on (or skip straight to them from the top), open by themselves when the post is just a note around one, and are kept for offline reading
 - Like posts and comments; read and write comments in a drawer while you keep reading (drafts are kept until you post them)
 - Proofread as you read: hold a word, tap **Fix** and correct the sentence right there. Your changes are marked in the text and listed in your comment draft, to edit and post when you're done; a pencil marks chapters with an unsent comment
