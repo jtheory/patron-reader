@@ -34,19 +34,19 @@
   <div class="controls">
     <button id="replay">Replay</button>
     <label>Speed <select id="speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option><option value="0.1">⅒×</option></select></label>
-    <label>Scrub <input id="scrub" type="range" min="0" max="2600" step="10" value="0"><output id="t">0 ms</output></label>
+    <label>Scrub <input id="scrub" type="range" min="0" max="3200" step="10" value="0"><output id="t">0 ms</output></label>
     <label><span><input id="dark" type="checkbox"> App in dark mode</span></label>
     <label><span><input id="loop" type="checkbox" checked> Loop (1 s pause)</span></label>
     <label>Cover opens to <input data-var="--cover-to" data-unit="deg" type="range" min="-170" max="-80"><output></output></label>
     <label>Cover thickness <input data-var="--thick" data-unit="cqmin" type="range" min="0" max="4" step="0.1"><output></output></label>
-    <label>Cover duration <input data-var="--cover-dur" data-unit="ms" type="range" min="200" max="1500" step="10"><output></output></label>
-    <label>Pages start <input data-var="--page-at" data-unit="ms" type="range" min="140" max="1200" step="10"><output></output></label>
+    <label>Cover duration <input data-var="--cover-dur" data-unit="ms" type="range" min="200" max="1800" step="5"><output></output></label>
+    <label>Pages start <input data-var="--page-at" data-unit="ms" type="range" min="140" max="1500" step="5"><output></output></label>
     <label>Page gap <input data-var="--page-gap" data-unit="ms" type="range" min="0" max="400" step="2"><output></output></label>
-    <label>Page duration <input data-var="--page-dur" data-unit="ms" type="range" min="150" max="1200" step="10"><output></output></label>
-    <label>Zoom starts <input data-var="--zoom-at" data-unit="ms" type="range" min="400" max="2000" step="10"><output></output></label>
+    <label>Page duration <input data-var="--page-dur" data-unit="ms" type="range" min="150" max="1200" step="5"><output></output></label>
+    <label>Zoom starts <input data-var="--zoom-at" data-unit="ms" type="range" min="400" max="2600" step="5"><output></output></label>
     <label>Zoom to <input data-var="--zoom-to" data-unit="" type="range" min="1" max="8" step="0.1"><output></output></label>
-    <label>Paper fades in <input data-var="--paper-at" data-unit="ms" type="range" min="400" max="2400" step="10"><output></output></label>
-    <label>Fade to app <input data-var="--fade-at" data-unit="ms" type="range" min="400" max="2600" step="10"><output></output></label>
+    <label>Paper fades in <input data-var="--paper-at" data-unit="ms" type="range" min="400" max="3000" step="5"><output></output></label>
+    <label>Fade to app <input data-var="--fade-at" data-unit="ms" type="range" min="400" max="3200" step="5"><output></output></label>
     <button id="copy">Copy settings</button>
   </div>
   <script type="module">

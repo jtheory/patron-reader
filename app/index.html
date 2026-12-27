@@ -32,9 +32,17 @@
       // two centres. Status bar ~40% of the bars' combined height.
       var bars = Math.max(0, screen.height - innerHeight);
       root.style.setProperty("--splash-dy", (bars * 0.4 - bars / 2) * -1 + "px");
+      // A tap skips it: a quick fade (rather than letting the tap fall through
+      // to the app hidden underneath).
+      document.addEventListener("pointerdown", function skip(e) {
+        var s = e.target.closest && e.target.closest("#splash");
+        if (!s) return;
+        s.classList.add("sp-skip");
+        document.removeEventListener("pointerdown", skip);
+      });
       // Once faded out, take the splash away, freeing its GPU layers.
       if (!q || !q[1]) document.addEventListener("animationend", function done(e) {
-        if (e.animationName !== "sp-out") return;
+        if (e.animationName !== "sp-out" && e.animationName !== "sp-skip") return;
         e.target.remove();
         root.classList.remove("splash");
         document.removeEventListener("animationend", done);
@@ -51,14 +59,14 @@
     #splash { display: none; }
     .splash #splash {
       display: block;
-      --cover-at: 140ms; --cover-dur: 650ms; --cover-to: -104deg;
-      --page-at: 480ms; --page-gap: 85ms; --page-dur: 420ms; --pages: 7;
-      --zoom-at: 1300ms; --zoom-dur: 650ms; --zoom-to: 3.2;
-      --paper-at: 1550ms; --paper-dur: 400ms;
-      --fade-at: 1950ms; --fade-dur: 250ms;
+      --cover-at: 180ms; --cover-dur: 850ms; --cover-to: -104deg;
+      --page-at: 625ms; --page-gap: 110ms; --page-dur: 545ms; --pages: 7;
+      --zoom-at: 1690ms; --zoom-dur: 845ms; --zoom-to: 3.2;
+      --paper-at: 2015ms; --paper-dur: 520ms;
+      --fade-at: 2535ms; --fade-dur: 325ms;
       --thick: 1.5cqmin;
       position: fixed; inset: 0; z-index: 1000; container-type: size;
-      background: #191D1B; pointer-events: none; overflow: hidden;
+      background: #191D1B; overflow: hidden;
       animation: sp-out var(--fade-dur) ease-in var(--fade-at) forwards;
     }
     #splash .sp-icon {
@@ -79,7 +87,8 @@
     #splash .sp-slice, #splash .sp-page, #splash .sp-top { position: absolute; inset: auto; }
     #splash .sp-mask { position: absolute; inset: 7.15%; border-radius: 50%; corner-shape: superellipse(1.43); overflow: hidden; }
     #splash .sp-mask .sp-base { inset: -9.16%; width: 118.32%; height: 118.32%; }
-    #splash .sp-shadow { animation: sp-fade 300ms ease-out var(--cover-at) forwards; }
+    #splash .sp-shadow { animation: sp-fade 390ms ease-out var(--cover-at) forwards; }
+    .splash #splash.sp-skip { animation: sp-skip 180ms ease-in forwards; }
 
     /* The cover: slices from the outside face back through its thickness, hinged
        on the spine (x = 135.6 of 512). Slices behind the face sit below the page
@@ -124,6 +133,7 @@
     @keyframes sp-show { from { opacity: 0; } to { opacity: 1; } }
     @keyframes sp-zoom { to { scale: var(--zoom-to); } }
     @keyframes sp-out { to { opacity: 0; } }
+    @keyframes sp-skip { from { opacity: 1; } to { opacity: 0; } }
     @media (prefers-reduced-motion: reduce) {
       #splash *, #splash *::before { animation: none !important; }
       #splash { animation-delay: 300ms; }
