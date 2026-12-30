@@ -7,9 +7,65 @@
 //   engine.voices() -> [{ id, name, lang, isDefault }]
 //   engine.speaking() -> boolean
 
+// Bluetooth headsets (Jabra Evolve2, for one) mute themselves in the gaps
+// between sentences and fade back in over the next one's first words. An
+// inaudible signal under the speech keeps them awake. It can't be plain
+// silence, which headsets and Chrome both detect: it's a 20 Hz hum (far below
+// what's audible at this level) with a trace of noise.
+// Web Audio rather than an <audio> element, which would take audio focus and
+// show a media notification.
+const WAKE_MS = 400;     // head start for a sleeping headset before the first sentence
+const LINGER_MS = 20000; // stay awake this long after speech stops, for quick pauses
+
+function headsetWaker() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  let ctx = null;
+  let awake = false;
+  let timer = 0;
+  const create = () => {
+    ctx = new Ctx();
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); // 1s: whole cycles, so it loops cleanly
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      d[i] = 0.003 * Math.sin((2 * Math.PI * 20 * i) / ctx.sampleRate) + 0.0003 * (Math.random() * 2 - 1);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(ctx.destination);
+    src.start();
+  };
+  return {
+    // Call synchronously from the tap: browsers only start audio from a gesture.
+    // Resolves when it's time to speak; at once if already awake.
+    wake() {
+      clearTimeout(timer);
+      if (!Ctx || (awake && ctx.state === "running")) return Promise.resolve();
+      try {
+        if (!ctx) create();
+        ctx.resume().catch(() => {});
+      } catch {
+        return Promise.resolve(); // no Web Audio: speak anyway
+      }
+      awake = true;
+      return new Promise((r) => setTimeout(r, WAKE_MS));
+    },
+    // Speech stopped, or is between sentences: sleep unless more follows soon.
+    rest() {
+      clearTimeout(timer);
+      if (!awake) return;
+      timer = setTimeout(() => {
+        awake = false;
+        ctx.suspend().catch(() => {});
+      }, LINGER_MS);
+    },
+  };
+}
+
 export function webSpeechEngine() {
   const synth = window.speechSynthesis;
   if (!synth || typeof SpeechSynthesisUtterance === "undefined") return null;
+  const headset = headsetWaker();
   let current = null;
   let epoch = 0; // bumped by cancel(), so a sentence still waiting for voices is dropped
   // Chrome loads its voice list in the background: right after launch it's
@@ -42,7 +98,9 @@ export function webSpeechEngine() {
   return {
     async speak(text, { rate = 1, voice = "", lang = "" } = {}) {
       const mine = epoch;
+      const awake = headset.wake();
       if (voice) await voiceReady(voice);
+      await awake;
       if (mine !== epoch) return;
       return new Promise((resolve, reject) => {
         const u = new SpeechSynthesisUtterance(text);
@@ -52,8 +110,10 @@ export function webSpeechEngine() {
           u.voice = v;
           u.lang = v.lang;
         } else if (lang) u.lang = lang;
-        u.onend = () => resolve();
-        u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" ? resolve() : reject(e.error));
+        // A cancelled sentence can report back after the next one has begun.
+        const rest = () => current === u && headset.rest();
+        u.onend = () => (rest(), resolve());
+        u.onerror = (e) => (rest(), e.error === "interrupted" || e.error === "canceled" ? resolve() : reject(e.error));
         current = u; // keep a reference: Chrome can garbage-collect live utterances
         synth.speak(u);
       });
@@ -61,6 +121,7 @@ export function webSpeechEngine() {
     cancel() {
       epoch++;
       current = null;
+      headset.rest();
       synth.cancel();
     },
     speaking: () => synth.speaking,
