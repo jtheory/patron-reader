@@ -83,6 +83,28 @@ Before deploying, edit `worker/wrangler.toml`: either change the `routes` hostna
 
 Pick the final address before installing the app on your phone: your session, settings and saved posts are stored per address.
 
+### Optional: deploy on every push
+
+Cloudflare's **Workers Builds** can run the deploy for you whenever `main` changes. The deploy token stays in Cloudflare, never in GitHub. Do the setup above once first, then:
+
+1. In the Cloudflare dashboard, open the `patron-reader` Worker, go to **Settings › Builds** and connect the GitHub repository. When GitHub asks, give Cloudflare access to **only this repository**.
+2. Use these settings (labels may vary slightly):
+
+   | Setting | Value |
+   |---|---|
+   | Production branch | `main` |
+   | Root directory | `worker` |
+   | Build command | *(empty)* |
+   | Deploy command | `npx wrangler deploy` |
+   | Builds for other branches | off |
+   | Build watch paths | `app/*`, `worker/*` |
+
+3. If you can, replace the automatic API token with a narrower one: edit Workers scripts, plus Workers routes on your own domain only. The automatic one also covers KV, R2 and every domain on the account.
+
+`PROXY_KEY` is untouched by deploys. `worker/package-lock.json` pins the version of Wrangler used, so commit it when you update.
+
+> **Anyone who can push to `main` can then change the live app**, which handles your Patreon session. Protect your GitHub and Cloudflare accounts with a passkey or two-factor sign-in, and block force-pushes to `main`. If a deploy goes wrong, roll back from the Worker's **Deployments** page.
+
 ## 3. Install it on your phone
 
 1. Set it up on your computer first: open your Worker address, paste your **Patreon session** and **access key** in Settings. They save automatically and your feed loads.
