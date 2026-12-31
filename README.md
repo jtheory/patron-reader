@@ -93,13 +93,22 @@ Cloudflare's **Workers Builds** can run the deploy for you whenever `main` chang
    | Setting | Value |
    |---|---|
    | Production branch | `main` |
-   | Root directory | `worker` |
+   | Path (root directory) | `/worker` |
    | Build command | *(empty)* |
    | Deploy command | `npx wrangler deploy` |
    | Builds for other branches | off |
    | Build watch paths | `app/*`, `worker/*` |
 
-3. If you can, replace the automatic API token with a narrower one: edit Workers scripts, plus Workers routes on your own domain only. The automatic one also covers KV, R2 and every domain on the account.
+   Choose **Create new token** for the API token, and leave the variables empty.
+3. Once a build has succeeded, trim that token. The automatic one also covers KV, R2, D1 and more, plus every domain on the account, and the setup form can't narrow it. In **My Profile › API Tokens**, edit the `Workers Builds` token down to:
+
+   | Applies to | Permissions |
+   |---|---|
+   | Your account | Workers Scripts: Edit; Account Settings: Read |
+   | Your domain only (not all domains) | Workers Routes: Edit |
+   | User | User Details: Read; Memberships: Read |
+
+   Don't click **Roll**: it changes the token's secret, which would break the builds. Then retry the latest build to check that it still deploys.
 
 `PROXY_KEY` is untouched by deploys. `worker/package-lock.json` pins the version of Wrangler used, so commit it when you update.
 
