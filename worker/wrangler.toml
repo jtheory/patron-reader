@@ -1,3 +1,6 @@
+# Pushes to main that change app/ or worker/ deploy automatically (Cloudflare
+# Workers Builds; see "Deploy on every push" in the README).
+
 name = "patron-reader"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
