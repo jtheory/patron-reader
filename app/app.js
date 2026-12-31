@@ -148,6 +148,9 @@ async function api(path, { method = "GET", body } = {}) {
   if (res.status === 401 && !upstream) throw new ApiError("key", "The proxy rejected the access key. Check it in Settings.");
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    // Liking a post already liked (on Patreon itself, since we last looked):
+    // that's what was asked for, so not an error.
+    if (method === "POST" && res.status === 409 && text.includes('"LikeFound"')) return null;
     const mitigated = res.headers.get("X-Upstream-Mitigated");
     // Kept for Settings › Troubleshooting, so a failure can be reported as-is.
     LS.set("lastError", {
@@ -452,6 +455,18 @@ async function fetchExtras(postId) {
   return { files: shapeFiles(r.data || {}, inc), images: shapeImages(r.data || {}, inc) };
 }
 const fetchFiles = async (postId) => (await fetchExtras(postId)).files;
+
+// One post's likes and comment count, as they are on Patreon now.
+async function fetchCounts(postId) {
+  const r = await api(`/api/posts/${postId}?` + qs({
+    "fields[post]": "like_count,current_user_has_liked,comment_count",
+    "json-api-use-default-includes": "false",
+    "json-api-version": "1.0",
+  }));
+  const a = r?.data?.attributes;
+  if (typeof a?.current_user_has_liked !== "boolean") return null;
+  return { liked: a.current_user_has_liked, likes: a.like_count || 0, comments: a.comment_count || 0 };
+}
 
 // One whole post, as the feed would have it. `campaignId` is the creator to
 // assume if Patreon doesn't say (links in a chapter are to the same creator).
@@ -1490,8 +1505,10 @@ function reactions(p) {
   // an unlike is still on its way is sent after it, never before.
   let chain = Promise.resolve();
   let animating = null;
+  let tapped = false;
   const toggleLike = async (shown = heart, btn = like) => {
     if ((animating && animating !== shown) || !shown.ready) return;
+    tapped = true;
     animating = shown;
     const on = !p.liked;
     const call = chain.then(() => setLiked(p, on));
@@ -1525,6 +1542,19 @@ function reactions(p) {
     updateControls();
   };
   paintDraft();
+  // A refresh only fetches each creator's newest posts, so what we saved for an
+  // older one may be out of date (liked on Patreon since, say): ask again. A
+  // tap or a comment sent before the answer arrives is newer, and wins.
+  const had = p.comments;
+  fetchCounts(p.id).then(async (now) => {
+    if (!now || tapped || p.comments !== had) return;
+    if (now.liked === !!p.liked && now.likes === p.likes && now.comments === p.comments) return;
+    Object.assign(p, now);
+    paint();
+    toggle.textContent = label();
+    if (drawerPost === p.id) $("drawer-title").textContent = label();
+    await savePosts([{ meta: p }]);
+  }).catch(() => {}); // offline, say: what we saved will do
   return {
     el: h("div", { class: "reactions" }, h("div", { class: "reactions-row" }, like, toggle, draft), null),
     paintDraft,
