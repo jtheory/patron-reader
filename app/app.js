@@ -93,7 +93,8 @@ const getBody = (id) => idb("bodies", "readonly", (s) => s.get(id));
 
 // Patreon has no "unlocked on" date, so detect it ourselves: a post we saved
 // as locked that now comes back readable was unlocked just now. It jumps to
-// the top of the feed (sorted by unlock time) and counts as unread again.
+// the top of the feed (sorted by unlock time) and counts as unread again, from
+// the start: any saved place is in the short locked page, not the chapter.
 async function mergeAndSave(items) {
   const now = new Date().toISOString();
   for (const it of items) {
@@ -103,10 +104,18 @@ async function mergeAndSave(items) {
     else if (old && !old.canView && it.meta.canView) {
       it.meta.unlockedAt = now;
       delete readSet[it.meta.id];
+      delete progress[it.meta.id];
       LS.set("read", readSet);
+      LS.set("progress", progress);
     }
   }
   await savePosts(items);
+  // Open on screen as locked, but readable now: show the chapter.
+  const shown = lockedOnScreen();
+  if (shown && items.some((it) => it.meta.id === shown.id && it.meta.canView)) {
+    await render();
+    saveSpot();
+  }
 }
 const sortKey = (p) => p.unlockedAt || p.published || "";
 
@@ -860,7 +869,8 @@ addEventListener("hashchange", () => {
     const id = lastHash.slice(4);
     const spot = progress[id];
     // readerSpot() would now read the new view, so this was saved on scroll already.
-    if (!spot) {
+    // (A locked post has no place to keep: nothing of it has been read.)
+    if (!spot && current?.post.id === id && current.post.canView) {
       progress[id] = { i: 0, f: 0, pct: 0 };
       LS.set("progress", progress);
     }
@@ -1033,7 +1043,7 @@ async function openPostMenu(id) {
       }));
     } else {
       if (isReading(id)) {
-        items.push(item("Mark as finished", () => {
+        items.push(item("Mark as read", () => {
           progress[id] = { i: 0, f: 0, pct: 1 };
           LS.set("progress", progress);
         }));
@@ -1118,6 +1128,10 @@ addEventListener("hashchange", closeSheet);
 // ---------------------------------------------------------------- post view
 
 let current = null; // { post, listenable } for the chapter on screen
+const lockedOnScreen = () => {
+  const r = route();
+  return r.name === "post" && current?.post.id === r.id && !current.post.canView ? current.post : null;
+};
 
 async function renderPost(id) {
   view.dataset.view = "post";
@@ -1262,18 +1276,23 @@ async function renderPost(id) {
 }
 
 // Opening a locked post asks Patreon again, in case it's open to you now
-// (the edge check in recheckLocked only covers the usual pattern).
+// (the edge check in recheckLocked only covers the usual pattern). If it is,
+// mergeAndSave shows it.
 async function recheckOpen(p) {
   try {
     const fresh = await fetchPost(p.id, p.campaignId);
     if (!fresh) return;
-    fresh.meta.checkedAt = new Date().toISOString();
+    p.checkedAt = fresh.meta.checkedAt = new Date().toISOString();
     await mergeAndSave([fresh]);
-    const r = route();
-    if (fresh.meta.canView && r.name === "post" && r.id === p.id) render();
   } catch {
     // Still shown as locked; the Patreon link works as before.
   }
+}
+
+// Same again for a locked post left open: on refresh, or coming back to the app.
+async function recheckOnScreen() {
+  const p = lockedOnScreen();
+  if (p && Date.now() - (Date.parse(p.checkedAt || 0) || 0) > RECHECK_NEXT_MANUAL) await recheckOpen(p);
 }
 
 // patreon.com/posts/chapter-12-the-storm-123456789 (or /posts/123456789) → its id.
@@ -2125,8 +2144,11 @@ function saveSpot() {
   const r = route();
   const here = { hash: location.hash || "#/", at: Date.now() };
   if (r.name === "post") {
+    // Only a readable chapter that's on screen has a place to save: not a locked
+    // post (its short page would count as read to the end), nor one still opening.
+    const open = current?.post.id === r.id && current.post.canView;
     // While a restore is still settling, keep the saved spot rather than re-measuring.
-    let spot = Date.now() < pinUntil ? progress[r.id] : readerSpot();
+    let spot = !open ? null : Date.now() < pinUntil ? progress[r.id] : readerSpot();
     if (skippedToEnd(r.id, spot)) spot = visit.spot;
     if (spot) {
       progress[r.id] = spot;
@@ -2492,7 +2514,7 @@ function deviceSection() {
 
 function refreshNow() {
   showStatus(null);
-  return sync({ manual: true }).then(() => toast("Up to date."), handleError);
+  return Promise.all([sync({ manual: true }), recheckOnScreen()]).then(() => toast("Up to date."), handleError);
 }
 $("refresh").addEventListener("click", refreshNow);
 
@@ -2502,7 +2524,11 @@ async function refreshIfStale() {
   if (!settings.session || !settings.key) return;
   if (Date.now() - ((await getMeta("lastSync")) || 0) > STALE) sync().catch(handleError);
 }
-addEventListener("visibilitychange", () => document.visibilityState === "visible" && refreshIfStale());
+addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  refreshIfStale();
+  recheckOnScreen();
+});
 
 // Pull down at the top of the feed to refresh.
 {
